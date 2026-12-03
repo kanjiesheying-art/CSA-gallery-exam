@@ -63,7 +63,7 @@ void draw() {
     room1.drawSouthEntranceWall(engine);
     room1.drawNorthClosedWall(engine);
 
-    room1.selectVisibleExhibit(engine.camX, engine.camZ, engine.yaw, 280.0f, engine);
+    room1.selectVisibleExhibit(engine.camX, engine.camZ, engine.yaw, 90.0f, engine);
     activePainting = engine.getSelectedPainting();
     activeStatue = engine.getSelectedStatue();
     activeRoomTitle = room1.getRoomTitle();

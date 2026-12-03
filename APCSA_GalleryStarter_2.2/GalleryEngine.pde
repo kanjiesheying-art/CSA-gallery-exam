@@ -45,8 +45,8 @@ class GalleryEngine {
   private Statue selectedStatue = null;
   private float selectedExhibitAngle = Float.POSITIVE_INFINITY;
   private float selectedExhibitDistance = Float.POSITIVE_INFINITY;
-  private static final float EXHIBIT_FORWARD_OFFSET = 280.0f;
-  private static final float EXHIBIT_THRESHOLD_RADIUS = 280.0f;
+  private static final float EXHIBIT_FORWARD_OFFSET = 90.0f;
+  private static final float EXHIBIT_THRESHOLD_RADIUS = 90.0f;
   private boolean draggingSpot = false;
   private int draggedSpotHandleX = 0;
   private int draggedSpotHandleY = 0;

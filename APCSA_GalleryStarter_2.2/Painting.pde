@@ -75,7 +75,7 @@ class Painting {
   // Returns true if the visitor is standing within viewing distance (250 units).
   public boolean isVisitorNear(float visitorX, float visitorZ) {
     float distance = distanceToVisitor(visitorX, visitorZ);
-    return distance < 250.0f;
+    return distance < 90.0f;
   }
 
   // --- [AP CSA UNIT 1] Using String Methods (toUpperCase, indexOf, substring) ---

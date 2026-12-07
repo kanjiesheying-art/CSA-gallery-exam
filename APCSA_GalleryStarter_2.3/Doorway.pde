@@ -59,6 +59,18 @@ class Doorway {
     engine.drawDoorwayArchOnWall(this.wallSide, this.lintelSignTexture);
   }
 
+  // Draws only the lintel sign (used when the archway is drawn by the room itself).
+  public void displaySign(GalleryEngine engine) {
+    if (this.lintelSignTexture == null) {
+      String arrowLabel = wallSide.equals("NORTH")
+        ? "NORTH ARCHWAY  ->  " + destinationTitle
+        : "SOUTH ARCHWAY  ->  " + destinationTitle;
+      this.lintelSignTexture = engine.createDoorwaySignTexture(arrowLabel);
+    }
+    boolean north = wallSide.equals("NORTH");
+    engine.drawTexturedQuad(this.lintelSignTexture, 0, -162, north ? -582 : 582, 230, 34, north ? 0 : PI);
+  }
+
   // Returns true when the visitor is close enough to see the doorway prompt on HUD
   public boolean isVisitorNearArchway(float visitorX, float visitorZ) {
     double dx = visitorX - this.doorX;

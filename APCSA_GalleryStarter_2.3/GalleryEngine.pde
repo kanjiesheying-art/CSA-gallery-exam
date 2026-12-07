@@ -1735,4 +1735,50 @@ class GalleryEngine {
     draggingSpot = false;
     focusedSpotHandle = -1;
   }
+
+  // --- 共享房间装饰：铁肋 / 地面铆钉条（R1 与 R2 统一设计） ---
+  public void drawIronRib(float z) {
+    pushMatrix();
+    translate(0, 0, z);
+    noStroke();
+    for (int x = -492; x < 492; x += 82) {
+      int nextX = x + 82;
+      float y = -240 + 80 * sq(x / 492.0f);
+      float nextY = -240 + 80 * sq(nextX / 492.0f);
+      float span = dist(x, y, nextX, nextY);
+      pushMatrix();
+      translate((x + nextX) / 2.0f, (y + nextY) / 2.0f, 0);
+      rotateZ(atan2(nextY - y, nextX - x));
+      fill(64, 73, 72);
+      box(span + 1, 12, 10);
+      translate(0, 6, 0);
+      fill(119, 101, 73);
+      box(span + 1, 3, 19);
+      popMatrix();
+    }
+    for (int side = -1; side <= 1; side += 2) {
+      pushMatrix();
+      translate(side * 493, -150, 0);
+      fill(65, 72, 69);
+      box(14, 40, 28);
+      popMatrix();
+    }
+    popMatrix();
+  }
+
+  public void drawRivetStrip(float x) {
+    pushMatrix();
+    translate(x, 128.8f, 0);
+    fill(77, 77, 69);
+    box(8, 1.4f, 1180);
+    fill(170, 141, 95);
+    for (int z = -560; z <= 560; z += 40) {
+      pushMatrix();
+      translate(0, -0.9f, z);
+      rotateY(QUARTER_PI);
+      box(3.1f, 0.9f, 3.1f);
+      popMatrix();
+    }
+    popMatrix();
+  }
 }

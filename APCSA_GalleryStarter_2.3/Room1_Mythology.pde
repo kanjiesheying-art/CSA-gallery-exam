@@ -57,11 +57,25 @@ class Room1_Mythology {
     );
   }
 
+  // 只画外壳（用于邻室预绘制，不加载展品与灯光）
+  public void displayShellOnly(GalleryEngine engine) {
+    drawShell(engine);
+  }
+
+  private void drawShell(GalleryEngine engine) {
+    engine.drawStandardRoomWalls(false, false,
+      color(113, 102, 85),
+      color(108, 118, 111),
+      color(111, 133, 122),
+      color(119, 140, 129));
+    for (int zPos = -560; zPos <= 560; zPos += 140) engine.drawCeilingBeam(zPos);
+    for (int z = -360; z <= 360; z += 360) engine.drawIronRib(z);
+    for (int side = -1; side <= 1; side += 2) engine.drawRivetStrip(side * 232);
+  }
+
   public void display(GalleryEngine engine) {
     if (this.roomLight != null) this.roomLight.display(engine);
-    engine.drawStandardRoomWalls(false, false);
-    for (int zPos = -560; zPos <= 560; zPos += 140) engine.drawCeilingBeam(zPos);
-    engine.drawLeafMotifs();
+    drawShell(engine);
     this.westPainting.display(engine);
     this.eastPainting.display(engine);
     this.northLeftPainting.display(engine);

@@ -30,22 +30,25 @@ class Room2_StudentTemplate {
     this.eastFloorStatue = null;
   }
 
-  public void display(GalleryEngine engine) {
-    if (this.roomLight != null) this.roomLight.display(engine);
+  // 只画外壳（用于邻室预绘制，不加载展品与灯光）
+  public void displayShellOnly(GalleryEngine engine) {
+    drawShell(engine);
+  }
 
-    // r2 的房间外壳配色：地面暖灰褐 / 天花板冷灰绿 / 侧墙青灰绿 / 端墙略亮
+  private void drawShell(GalleryEngine engine) {
     engine.drawStandardRoomWalls(false, true,
       color(113, 102, 85),
       color(108, 118, 111),
       color(111, 133, 122),
       color(119, 140, 129));
-
-    // 铁肋（3 道）+ 铆钉条（左右各 1 条）
-    for (int z = -360; z <= 360; z += 360) drawIronRib(z);
-    for (int side = -1; side <= 1; side += 2) drawRivetStrip(side * 232);
-
-    // 横梁：与 Room1 同一节奏，保证两房视觉贯通
+    for (int z = -360; z <= 360; z += 360) engine.drawIronRib(z);
+    for (int side = -1; side <= 1; side += 2) engine.drawRivetStrip(side * 232);
     for (int zPos = -560; zPos <= 560; zPos += 140) engine.drawCeilingBeam(zPos);
+  }
+
+  public void display(GalleryEngine engine) {
+    if (this.roomLight != null) this.roomLight.display(engine);
+    drawShell(engine);
 
     if (this.westPainting != null) this.westPainting.display(engine);
     if (this.eastPainting != null) this.eastPainting.display(engine);
@@ -63,53 +66,6 @@ class Room2_StudentTemplate {
         "Iron ribs in place — exhibits coming next"
       );
     }
-  }
-
-  // 浅抛物拱肋 + 黄铜翼缘 + 端部托座（与 r2 一致）
-  private void drawIronRib(int z) {
-    pushMatrix();
-    translate(0, 0, z);
-    noStroke();
-    for (int x = -492; x < 492; x += 82) {
-      int nextX = x + 82;
-      float y = -240 + 80 * sq(x / 492.0f);
-      float nextY = -240 + 80 * sq(nextX / 492.0f);
-      float span = dist(x, y, nextX, nextY);
-      pushMatrix();
-      translate((x + nextX) / 2.0f, (y + nextY) / 2.0f, 0);
-      rotateZ(atan2(nextY - y, nextX - x));
-      fill(64, 73, 72);
-      box(span + 1, 12, 10);
-      translate(0, 6, 0);
-      fill(119, 101, 73);
-      box(span + 1, 3, 19);
-      popMatrix();
-    }
-    for (int side = -1; side <= 1; side += 2) {
-      pushMatrix();
-      translate(side * 493, -150, 0);
-      fill(65, 72, 69);
-      box(14, 40, 28);
-      popMatrix();
-    }
-    popMatrix();
-  }
-
-  // 地面铆钉条（与 r2 一致）
-  private void drawRivetStrip(int x) {
-    pushMatrix();
-    translate(x, 128.8f, 0);
-    fill(77, 77, 69);
-    box(8, 1.4f, 1180);
-    fill(170, 141, 95);
-    for (int z = -560; z <= 560; z += 40) {
-      pushMatrix();
-      translate(0, -0.9f, z);
-      rotateY(QUARTER_PI);
-      box(3.1f, 0.9f, 3.1f);
-      popMatrix();
-    }
-    popMatrix();
   }
 
   public void drawNorthClosedWall(GalleryEngine engine) {

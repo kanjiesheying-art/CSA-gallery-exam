@@ -98,17 +98,24 @@ void draw() {
   Statue s2 = null;
   GalleryLight currentLight = null;
 
-  // 3. Render only the active room (double-drawing caused z-fighting flicker
-  //    and left the previous grey shell wrapped around the green one).
+  // 3. 先画当前房间，再预绘制邻室的"外壳"（后移 8 单位，避免共面闪烁）
   boolean first = currentRoomId == 1;
   if (first) {
     room1.display(engine);
     room1NorthDoor.display(engine);
     room1.drawSouthEntranceWall(engine);
+    pushMatrix();
+    translate(0, 0, -(roomSpacing + 8));
+    room2.displayShellOnly(engine);
+    popMatrix();
   } else {
     room2.display(engine);
     room2SouthDoor.display(engine);
     room2.drawNorthClosedWall(engine);
+    pushMatrix();
+    translate(0, 0, roomSpacing + 8);
+    room1.displayShellOnly(engine);
+    popMatrix();
   }
 
   float x = engine.camX, z = engine.camZ;

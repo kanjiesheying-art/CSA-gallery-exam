@@ -80,10 +80,10 @@ void draw() {
 
   if (currentRoomId == 1 && room1NorthDoor.isVisitorSteppingThrough(engine.camX, engine.camZ)) {
     currentRoomId = 2;
-    engine.camZ += roomSpacing;
+    engine.camZ = 500.0f;   // 进入 Room2：落在南门内侧的可行走区
   } else if (currentRoomId == 2 && room2SouthDoor.isVisitorSteppingThrough(engine.camX, engine.camZ)) {
     currentRoomId = 1;
-    engine.camZ -= roomSpacing;
+    engine.camZ = -500.0f;  // 回到 Room1：落在北门内侧
   }
 
   // 2. Begin 3D scene rendering
@@ -98,22 +98,18 @@ void draw() {
   Statue s2 = null;
   GalleryLight currentLight = null;
 
-  // 3. Render the active room.
+  // 3. Render only the active room (double-drawing caused z-fighting flicker
+  //    and left the previous grey shell wrapped around the green one).
   boolean first = currentRoomId == 1;
-  pushMatrix();
-  if (!first) translate(0, 0, roomSpacing);
-  if (first || engine.canSeeDoor(600)) {
+  if (first) {
     room1.display(engine);
     room1NorthDoor.display(engine);
     room1.drawSouthEntranceWall(engine);
-  }
-  translate(0, 0, -roomSpacing);
-  if (!first || engine.canSeeDoor(-600)) {
+  } else {
     room2.display(engine);
-    room2SouthDoor.displaySign(engine);
+    room2SouthDoor.display(engine);
     room2.drawNorthClosedWall(engine);
   }
-  popMatrix();
 
   float x = engine.camX, z = engine.camZ;
   activePainting = first ? room1.getActivePainting(x, z) : room2.getActivePainting(x, z);

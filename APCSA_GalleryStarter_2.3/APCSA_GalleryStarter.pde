@@ -5,7 +5,7 @@
 
 GalleryEngine engine;
 
-// Room 1 contains the new exhibit; room 2 remains null for single-room mode.
+// Two connected galleries retain their own exhibits and lighting.
 Room1_Mythology room1;
 Room2_StudentTemplate room2;
 
@@ -15,6 +15,8 @@ Doorway room2SouthDoor;
 
 // Current active room number (1 or 2)
 int currentRoomId = 1;
+final float roomSpacing = 1208.0f;
+boolean lightKeyHeld = false;
 
 // Procedural spotlight textures (no external PNG files).
 PImage coneTex;
@@ -64,12 +66,10 @@ void setup() {
   println("[APCSA Gallery] Loading Room 1 (百骸机生)...");
   room1 = new Room1_Mythology(engine);
 
-  println("[APCSA Gallery] Running as a single-room exhibition.");
-  room2 = null;
-
-  room1NorthDoor = null;
-
-  room2SouthDoor = null;
+  println("[APCSA Gallery] Loading Room 2 (Steampunk)...");
+  room2 = new Room2_StudentTemplate(engine);
+  room1NorthDoor = new Doorway("NORTH", 1, 2, room2.getRoomTitle(), 0, 470, -HALF_PI);
+  room2SouthDoor = new Doorway("SOUTH", 2, 1, room1.getRoomTitle(), 0, -470, HALF_PI);
 
   println("[APCSA Gallery] Setup complete! Walk near the artworks and floor sculptures to explore the first gallery.");
 }
@@ -77,6 +77,14 @@ void setup() {
 void draw() {
   // 1. Update visitor movement & check wall + statue pedestal collision
   engine.updateCamera(currentRoomId, room1, room2);
+
+  if (currentRoomId == 1 && room1NorthDoor.isVisitorSteppingThrough(engine.camX, engine.camZ)) {
+    currentRoomId = 2;
+    engine.camZ += roomSpacing;
+  } else if (currentRoomId == 2 && room2SouthDoor.isVisitorSteppingThrough(engine.camX, engine.camZ)) {
+    currentRoomId = 1;
+    engine.camZ -= roomSpacing;
+  }
 
   // 2. Begin 3D scene rendering
   engine.begin3DScene();
@@ -91,24 +99,33 @@ void draw() {
   GalleryLight currentLight = null;
 
   // 3. Render the active room.
-  if (currentRoomId == 1) {
-    // Draw Room 1 at local (0, 0, 0)
+  boolean first = currentRoomId == 1;
+  pushMatrix();
+  if (!first) translate(0, 0, roomSpacing);
+  if (first || engine.canSeeDoor(600)) {
     room1.display(engine);
+    room1NorthDoor.display(engine);
     room1.drawSouthEntranceWall(engine);
-    room1.drawNorthClosedWall(engine);
-
-    room1.selectVisibleExhibit(engine.camX, engine.camZ, engine.yaw, 90.0f, engine);
-    activePainting = engine.getSelectedPainting();
-    activeStatue = engine.getSelectedStatue();
-    activeRoomTitle = room1.getRoomTitle();
-    activeCurators = room1.getCuratorNames();
-    s1 = room1.getWestFloorStatue();
-    s2 = room1.getEastFloorStatue();
-    currentLight = room1.getRoomLight();
-
-    activeDoorway = null;
-
   }
+  translate(0, 0, -roomSpacing);
+  if (!first || engine.canSeeDoor(-600)) {
+    room2.display(engine);
+    room2SouthDoor.displaySign(engine);
+    room2.drawNorthClosedWall(engine);
+  }
+  popMatrix();
+
+  float x = engine.camX, z = engine.camZ;
+  activePainting = first ? room1.getActivePainting(x, z) : room2.getActivePainting(x, z);
+  activeStatue = first ? room1.getActiveStatue(x, z) : room2.getActiveStatue(x, z);
+  activeDoorway = first ? room1NorthDoor : room2SouthDoor;
+  float doorZ = first ? -600 : 600;
+  if (!activeDoorway.isVisitorNearArchway(x, z) || !engine.inView(x, z, 0, engine.camY, doorZ)) activeDoorway = null;
+  activeRoomTitle = first ? room1.getRoomTitle() : room2.getRoomTitle();
+  activeCurators = first ? room1.getCuratorNames() : room2.getCuratorNames();
+  s1 = first ? room1.getWestFloorStatue() : room2.getWestFloorStatue();
+  s2 = first ? room1.getEastFloorStatue() : room2.getEastFloorStatue();
+  currentLight = first ? room1.getRoomLight() : room2.getRoomLight();
 
   // 4. Draw 2D Curator HUD (displays activeStatue if closer, or activePainting)
   engine.drawHUD(currentRoomId, activeRoomTitle, activeCurators, activePainting, activeStatue, activeDoorway, s1, s2, currentLight);
@@ -117,11 +134,15 @@ void draw() {
 void keyPressed() {
   engine.handleKeyPressed(key, keyCode);
 
-  GalleryLight activeLight = room1.getRoomLight();
+  GalleryLight activeLight = (currentRoomId == 1) ? room1.getRoomLight() : room2.getRoomLight();
   if (activeLight != null) {
     if (key == 'l' || key == 'L') {
       activeLight.cyclePreset();
+      engine.beginLightFade(activeLight);
       engine.showToast("Light Preset -> " + activeLight.getFormattedSummary(), 140);
+    } else if (key == 'i' || key == 'I') {
+      engine.cycleSpotColor();
+      engine.showToast("Spot color -> " + engine.getSpotlightSummary(), 110);
     } else if (key == '[' || key == '-') {
       activeLight.adjustIntensity(-0.05f);
       engine.showToast("Dimmed Light -> " + activeLight.getFormattedSummary(), 110);
@@ -139,13 +160,17 @@ void keyPressed() {
     engine.showToast("Spot Spread -> " + engine.getSpotlightSummary(), 110);
   }
 
-  if (key == '1' || key == '2') {
+  if (key == '1') {
     currentRoomId = 1;
     engine.teleportVisitor(0, 260, -HALF_PI, "Entered " + room1.getRoomTitle());
+  } else if (key == '2') {
+    currentRoomId = 2;
+    engine.teleportVisitor(0, 260, -HALF_PI, "Entered " + room2.getRoomTitle());
   }
 }
 
 void keyReleased() {
+  if (key == 'l' || key == 'L') lightKeyHeld = false;
   engine.handleKeyReleased(key, keyCode);
 }
 

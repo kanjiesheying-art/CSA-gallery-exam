@@ -38,6 +38,10 @@ class GalleryEngine {
   private String toastMessage = "";
   private int toastTimer = 0;
   private GalleryLight activeRoomLight = new GalleryLight();
+  private GalleryLight lightFrom = new GalleryLight();
+  private GalleryLight lightTo = new GalleryLight();
+  private int lightFadeFrames = 0;
+  private int lightFadeDuration = 36;
   private PImage underConstructionSignTex;
   private float[] artworkSpotAngles = new float[16];
   private int focusedSpotIndex = -1;
@@ -164,6 +168,20 @@ class GalleryEngine {
     this.toastTimer = durationFrames;
   }
 
+  public boolean inView(float visitorX, float visitorZ, float x, float y, float z) {
+    float dx = x - visitorX, dy = y - camY, dz = z - visitorZ;
+    float alongView = (dx * cos(yaw) + dz * sin(yaw)) * cos(pitch) + dy * sin(pitch);
+    return alongView >= 0.866f * sqrt(dx * dx + dy * dy + dz * dz);
+  }
+
+  public boolean canSeeDoor(float doorZ) {
+    float dx = -camX, dz = doorZ - camZ;
+    float ahead = dx * cos(yaw) + dz * sin(yaw);
+    float sideways = abs(dz * cos(yaw) - dx * sin(yaw));
+    float halfAngle = atan(tan(PI / 6) * width / height / cos(0.45f)) + 0.12f;
+    return ahead > -175 && sideways * cos(halfAngle) - ahead * sin(halfAngle) < 175;
+  }
+
   public void clearSelectedExhibit() {
     selectedPainting = null;
     selectedStatue = null;
@@ -208,10 +226,35 @@ class GalleryEngine {
 
   public void applyRoomLight(GalleryLight light) {
     if (light == null) return;
-    this.activeRoomLight = light;
+    if (this.activeRoomLight != light && this.lightFadeFrames <= 0) beginLightFade(light);
+    else if (this.activeRoomLight == light) this.activeRoomLight = light;
     enableActiveRoomOpenGLLights();
     drawCeilingLightFixture(light);
   }
+
+  public void beginLightFade(GalleryLight target) {
+    if (target == null) return;
+    this.lightFrom = copyLight(this.activeRoomLight);
+    this.lightTo = copyLight(target);
+    this.lightFadeFrames = lightFadeDuration;
+    this.activeRoomLight = target;
+  }
+
+  private GalleryLight copyLight(GalleryLight src) {
+    if (src == null) return new GalleryLight();
+    return new GalleryLight(src.getLightName(), src.getAmbientRed(), src.getAmbientGreen(), src.getAmbientBlue(),
+      src.getSpotRed(), src.getSpotGreen(), src.getSpotBlue(), src.getLightX(), src.getLightY(), src.getLightZ(), src.getIntensity());
+  }
+
+  private float lightBlend() {
+    if (lightFadeFrames <= 0) return 1.0f;
+    float t = 1.0f - lightFadeFrames / (float) lightFadeDuration;
+    t = t * t * (3.0f - 2.0f * t);
+    lightFadeFrames--;
+    return t;
+  }
+
+  private float blended(int a, int b, float t) { return a + (b - a) * t; }
 
   public GalleryLight getActiveRoomLight() {
     if (this.activeRoomLight == null) {
@@ -223,26 +266,29 @@ class GalleryEngine {
   private void enableActiveRoomOpenGLLights() {
     noLights();
     GalleryLight light = (this.activeRoomLight != null) ? this.activeRoomLight : new GalleryLight();
-    float mult = light.getIntensity();
+    float blend = lightBlend();
+    GalleryLight from = (lightFrom == null) ? light : lightFrom;
+    GalleryLight to = (lightTo == null) ? light : lightTo;
+    float mult = blended(round(from.getIntensity()*1000), round(to.getIntensity()*1000), blend) / 1000.0f;
 
     lightFalloff(0.85f, 0.0005f, 0.0000003f);
     lightSpecular(0, 0, 0);
 
     ambientLight(
-      constrain(light.getAmbientRed() * mult, 18, 210),
-      constrain(light.getAmbientGreen() * mult, 18, 210),
-      constrain(light.getAmbientBlue() * mult, 18, 210)
+      constrain(blended(from.getAmbientRed(),to.getAmbientRed(),blend) * mult, 18, 210),
+      constrain(blended(from.getAmbientGreen(),to.getAmbientGreen(),blend) * mult, 18, 210),
+      constrain(blended(from.getAmbientBlue(),to.getAmbientBlue(),blend) * mult, 18, 210)
     );
     directionalLight(
-      constrain(light.getSpotRed() * 0.45f * mult, 10, 140),
-      constrain(light.getSpotGreen() * 0.45f * mult, 10, 140),
-      constrain(light.getSpotBlue() * 0.45f * mult, 10, 140),
+      constrain(blended(from.getSpotRed(),to.getSpotRed(),blend) * 0.45f * mult, 10, 140),
+      constrain(blended(from.getSpotGreen(),to.getSpotGreen(),blend) * 0.45f * mult, 10, 140),
+      constrain(blended(from.getSpotBlue(),to.getSpotBlue(),blend) * 0.45f * mult, 10, 140),
       0.22f, 0.88f, -0.32f
     );
     pointLight(
-      constrain(light.getSpotRed() * 0.72f * mult, 15, 190),
-      constrain(light.getSpotGreen() * 0.72f * mult, 15, 190),
-      constrain(light.getSpotBlue() * 0.72f * mult, 15, 190),
+      constrain(blended(from.getSpotRed(),to.getSpotRed(),blend) * 0.72f * mult, 15, 190),
+      constrain(blended(from.getSpotGreen(),to.getSpotGreen(),blend) * 0.72f * mult, 15, 190),
+      constrain(blended(from.getSpotBlue(),to.getSpotBlue(),blend) * 0.72f * mult, 15, 190),
       light.getLightX(), light.getLightY(), light.getLightZ()
     );
   }
@@ -287,17 +333,17 @@ class GalleryEngine {
 
     pushMatrix();
     translate(0, floorY + 2, 0);
-    fill(220, 205, 177);
+    fill(179, 155, 147);
     box(1020, 4, 1220);
     popMatrix();
 
     pushMatrix();
     translate(0, ceilY - 4, 0);
-    fill(237, 231, 216);
+    fill(56, 47, 45);
     box(1020, 8, 1220);
     popMatrix();
 
-    fill(242, 239, 228);
+    fill(187, 177, 168);
     pushMatrix();
     translate(-504, midY, 0);
     box(8, roomH, 1208);
@@ -308,7 +354,7 @@ class GalleryEngine {
     box(8, roomH, 1208);
     popMatrix();
 
-    fill(244, 241, 231);
+    fill(187, 177, 168);
     pushMatrix();
     translate(-297.5f, midY, -604);
     box(405, roomH, 8);
@@ -339,7 +385,7 @@ class GalleryEngine {
     box(190, 130, 8);
     popMatrix();
 
-    fill(190, 185, 169);
+    fill(96, 83, 76);
     pushMatrix(); translate(-498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
     pushMatrix(); translate(498, floorY - 12, 0);  box(6, 24, 1200); popMatrix();
     drawCornerPilaster(-494, -594);
@@ -348,8 +394,34 @@ class GalleryEngine {
     drawCornerPilaster(494, 594);
   }
 
+  public void drawStandardRoomWalls(boolean northDoorOpen, boolean southDoorOpen,
+      int floorColor, int ceilingColor, int sideWallColor, int endWallColor) {
+    float floorY = 130.0f, ceilY = -250.0f, roomH = floorY - ceilY, midY = (floorY + ceilY) * 0.5f;
+    noStroke();
+    fill(floorColor); pushMatrix(); translate(0, floorY + 2, 0); box(1020, 4, 1220); popMatrix();
+    fill(ceilingColor); pushMatrix(); translate(0, ceilY - 4, 0); box(1020, 8, 1220); popMatrix();
+    fill(sideWallColor);
+    pushMatrix(); translate(-504, midY, 0); box(8, roomH, 1208); popMatrix();
+    pushMatrix(); translate(504, midY, 0); box(8, roomH, 1208); popMatrix();
+    fill(endWallColor);
+    if (northDoorOpen) {
+      pushMatrix(); translate(-297.5f, midY, -604); box(405, roomH, 8); popMatrix();
+      pushMatrix(); translate(297.5f, midY, -604); box(405, roomH, 8); popMatrix();
+      pushMatrix(); translate(0, -185, -604); box(190, 130, 8); popMatrix();
+    } else { pushMatrix(); translate(0, midY, -604); box(1016, roomH, 8); popMatrix(); }
+    if (southDoorOpen) {
+      pushMatrix(); translate(-297.5f, midY, 604); box(405, roomH, 8); popMatrix();
+      pushMatrix(); translate(297.5f, midY, 604); box(405, roomH, 8); popMatrix();
+      pushMatrix(); translate(0, -185, 604); box(190, 130, 8); popMatrix();
+    } else { pushMatrix(); translate(0, midY, 604); box(1016, roomH, 8); popMatrix(); }
+    fill(96, 83, 76);
+    pushMatrix(); translate(-498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
+    pushMatrix(); translate(498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
+    drawCornerPilaster(-494, -594); drawCornerPilaster(494, -594); drawCornerPilaster(-494, 594); drawCornerPilaster(494, 594);
+  }
+
   private void drawCornerPilaster(float px, float pz) {
-    fill(198, 193, 178);
+    fill(150, 140, 131);
     pushMatrix();
     translate(px, -60, pz);
     box(18, 380, 18);
@@ -358,13 +430,13 @@ class GalleryEngine {
 
   public void drawCeilingBeam(float zPos) {
     noStroke();
-    fill(205, 188, 153);
+    fill(56, 47, 45);
     pushMatrix();
     translate(0, -242, zPos);
     box(1000, 16, 22);
     popMatrix();
 
-    fill(210, 162, 91);
+    fill(45, 45, 45);
     pushMatrix();
     translate(0, -233, zPos);
     box(996, 3, 6);
@@ -914,28 +986,8 @@ class GalleryEngine {
   public void drawWallSpotlight(
       String wallSide, float x, float y, float z,
       float artW, float artH, GalleryLight light) {
-    if (light == null) return;
-    float offset = 96.0f;
-    float mountX = x;
-    float mountZ = z;
-    if ("NORTH".equals(wallSide)) {
-      mountZ = z + offset;
-    } else if ("SOUTH".equals(wallSide)) {
-      mountZ = z - offset;
-    } else if ("WEST".equals(wallSide)) {
-      mountX = x + offset;
-    } else if ("EAST".equals(wallSide)) {
-      mountX = x - offset;
-    }
-
-    float canY = SPOT_CEILING_Y + 4.0f;
-    float lensY = canY + 18.0f;
-    float poolRadius = max(artW, artH) * 0.78f * spotScale();
-
-    drawSpotlightCan(mountX, canY, mountZ, light);
-    drawWallLightPool(wallSide, x, y, z, poolRadius, light);
-    drawFloorLightPool(mountX, mountZ, poolRadius, light);
-    drawSpotlightMesh(mountX, lensY, mountZ, poolRadius);
+    // Wall-mounted artwork lighting intentionally disabled. Floor sculpture
+    // spotlights remain active through drawStatueSpotlight().
   }
 
   public void drawStatueSpotlight(float localX, float localZ, float targetY, float radius, GalleryLight light) {
@@ -1001,7 +1053,7 @@ class GalleryEngine {
     pushMatrix();
     translate(x + nx * 1.6f, y, z + nz * 1.6f);
     rotateY(rotY);
-    drawSoftDisc(radius, radius * 0.84f, light);
+    drawSoftDisc(radius, radius * 0.72f, 56);
     popMatrix();
     enableActiveRoomOpenGLLights();
   }
@@ -1012,23 +1064,21 @@ class GalleryEngine {
     pushMatrix();
     translate(x, GALLERY_FLOOR_Y + 0.6f, z);
     rotateX(HALF_PI);
-    drawSoftDisc(radius, radius, light);
+    drawSoftDisc(radius, radius, 30);
     popMatrix();
     enableActiveRoomOpenGLLights();
   }
 
-  private void drawSoftDisc(float radius, float radiusY, GalleryLight light) {
-    if (poolTex == null) return;
+  private void drawSoftDisc(float radius, float radiusY, int opacity) {
     noLights();
     noStroke();
     textureMode(NORMAL);
-    beginShape(QUADS);
-    texture(poolTex);
-    vertex(-radius, -radiusY, 0, 0, 0);
-    vertex( radius, -radiusY, 0, 1, 0);
-    vertex( radius,  radiusY, 0, 1, 1);
-    vertex(-radius,  radiusY, 0, 0, 1);
-    endShape();
+    int[] c = spotColor();
+    for (int ring = 5; ring >= 1; ring--) {
+      float scale = ring / 5.0f;
+      fill(c[0], c[1], c[2], opacity * (1.0f - scale * 0.72f));
+      ellipse(0, 0, radius * 2 * scale, radiusY * 2 * scale);
+    }
   }
 
   private PShape getConeShape(float height, float bottomRadius) {

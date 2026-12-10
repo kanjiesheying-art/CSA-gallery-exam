@@ -93,7 +93,7 @@ class Statue {
 
   // --- [AP CSA UNIT 2] Boolean Return: Proximity Check for Curator HUD ---
   public boolean isVisitorNear(float visitorX, float visitorZ) {
-    return distanceToVisitor(visitorX, visitorZ) < 90.0f;
+    return distanceToVisitor(visitorX, visitorZ) < 120.0f;
   }
 
   // --- [AP CSA UNIT 2] Boolean Return: Pedestal Collision Check ---

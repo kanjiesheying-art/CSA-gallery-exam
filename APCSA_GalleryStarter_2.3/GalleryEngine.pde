@@ -51,7 +51,7 @@ class GalleryEngine {
   private float selectedExhibitAngle = Float.POSITIVE_INFINITY;
   private float selectedExhibitDistance = Float.POSITIVE_INFINITY;
   private static final float EXHIBIT_FORWARD_OFFSET = 90.0f;
-  private static final float EXHIBIT_THRESHOLD_RADIUS = 90.0f;
+  private static final float EXHIBIT_THRESHOLD_RADIUS = 120.0f;
   private boolean draggingSpot = false;
   private int draggedSpotHandleX = 0;
   private int draggedSpotHandleY = 0;
@@ -298,7 +298,7 @@ class GalleryEngine {
     translate(light.getLightX(), light.getLightY(), light.getLightZ());
     noStroke();
 
-    fill(170, 153, 121);
+    fill(186, 190, 194);
     pushMatrix();
     translate(0, -14.0f, 0);
     box(136, 8, 136);
@@ -307,9 +307,9 @@ class GalleryEngine {
     noLights();
     float glow = constrain(light.getIntensity() * 1.15f, 0.35f, 1.0f);
     fill(
-      constrain((light.getAmbientRed() + light.getSpotRed()) * 0.65f * glow, 60, 255),
-      constrain((light.getAmbientGreen() + light.getSpotGreen()) * 0.65f * glow, 60, 255),
-      constrain((light.getAmbientBlue() + light.getSpotBlue()) * 0.65f * glow, 60, 255)
+      252,
+      253,
+      255
     );
     pushMatrix();
     translate(0, -9.0f, 0);
@@ -333,17 +333,17 @@ class GalleryEngine {
 
     pushMatrix();
     translate(0, floorY + 2, 0);
-    fill(179, 155, 147);
+    fill(60, 60, 60);
     box(1020, 4, 1220);
     popMatrix();
 
     pushMatrix();
     translate(0, ceilY - 4, 0);
-    fill(56, 47, 45);
+    fill(186, 190, 194);
     box(1020, 8, 1220);
     popMatrix();
 
-    fill(187, 177, 168);
+    fill(242, 243, 245);
     pushMatrix();
     translate(-504, midY, 0);
     box(8, roomH, 1208);
@@ -354,7 +354,7 @@ class GalleryEngine {
     box(8, roomH, 1208);
     popMatrix();
 
-    fill(187, 177, 168);
+    fill(242, 243, 245);
     pushMatrix();
     translate(-297.5f, midY, -604);
     box(405, roomH, 8);
@@ -385,7 +385,7 @@ class GalleryEngine {
     box(190, 130, 8);
     popMatrix();
 
-    fill(96, 83, 76);
+    fill(242, 243, 245);
     pushMatrix(); translate(-498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
     pushMatrix(); translate(498, floorY - 12, 0);  box(6, 24, 1200); popMatrix();
     drawCornerPilaster(-494, -594);
@@ -414,7 +414,7 @@ class GalleryEngine {
       pushMatrix(); translate(297.5f, midY, 604); box(405, roomH, 8); popMatrix();
       pushMatrix(); translate(0, -185, 604); box(190, 130, 8); popMatrix();
     } else { pushMatrix(); translate(0, midY, 604); box(1016, roomH, 8); popMatrix(); }
-    fill(96, 83, 76);
+    fill(242, 243, 245);
     pushMatrix(); translate(-498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
     pushMatrix(); translate(498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
     drawCornerPilaster(-494, -594); drawCornerPilaster(494, -594); drawCornerPilaster(-494, 594); drawCornerPilaster(494, 594);
@@ -430,13 +430,13 @@ class GalleryEngine {
 
   public void drawCeilingBeam(float zPos) {
     noStroke();
-    fill(56, 47, 45);
+    fill(83, 90, 97);
     pushMatrix();
     translate(0, -242, zPos);
     box(1000, 16, 22);
     popMatrix();
 
-    fill(45, 45, 45);
+    fill(83, 90, 97);
     pushMatrix();
     translate(0, -233, zPos);
     box(996, 3, 6);

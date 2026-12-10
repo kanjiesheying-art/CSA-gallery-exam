@@ -64,10 +64,10 @@ class Room1_Mythology {
 
   private void drawShell(GalleryEngine engine) {
     engine.drawStandardRoomWalls(false, false,
-      color(113, 102, 85),
-      color(108, 118, 111),
-      color(111, 133, 122),
-      color(119, 140, 129));
+      color(60, 60, 60),
+      color(186, 190, 194),
+      color(242, 243, 245),
+      color(242, 243, 245));
     for (int zPos = -560; zPos <= 560; zPos += 140) engine.drawCeilingBeam(zPos);
     for (int z = -360; z <= 360; z += 360) engine.drawIronRib(z);
     for (int side = -1; side <= 1; side += 2) engine.drawRivetStrip(side * 232);
@@ -109,15 +109,13 @@ class Room1_Mythology {
   public void selectVisibleExhibit(float visitorX, float visitorZ, float yaw, float maxDistance,
       GalleryEngine engine) {
     engine.clearSelectedExhibit();
-    float centerX = visitorX + cos(yaw) * engine.getExhibitForwardOffset();
-    float centerZ = visitorZ + sin(yaw) * engine.getExhibitForwardOffset();
     float radius = engine.getExhibitThresholdRadius();
-    considerPainting(this.westPainting, centerX, centerZ, yaw, radius, engine);
-    considerPainting(this.eastPainting, centerX, centerZ, yaw, radius, engine);
-    considerPainting(this.northLeftPainting, centerX, centerZ, yaw, radius, engine);
-    considerPainting(this.northRightPainting, centerX, centerZ, yaw, radius, engine);
-    considerStatue(this.westFloorStatue, centerX, centerZ, yaw, radius, engine);
-    considerStatue(this.eastFloorStatue, centerX, centerZ, yaw, radius, engine);
+    considerPainting(this.westPainting, visitorX, visitorZ, yaw, radius, engine);
+    considerPainting(this.eastPainting, visitorX, visitorZ, yaw, radius, engine);
+    considerPainting(this.northLeftPainting, visitorX, visitorZ, yaw, radius, engine);
+    considerPainting(this.northRightPainting, visitorX, visitorZ, yaw, radius, engine);
+    considerStatue(this.westFloorStatue, visitorX, visitorZ, yaw, radius, engine);
+    considerStatue(this.eastFloorStatue, visitorX, visitorZ, yaw, radius, engine);
   }
 
   private void considerPainting(Painting artwork, float visitorX, float visitorZ, float yaw,
@@ -125,7 +123,7 @@ class Room1_Mythology {
     float actualDistance = artwork.distanceToVisitor(engine.camX, engine.camZ);
     float detectionDistance = artwork.distanceToVisitor(visitorX, visitorZ);
     float angle = angleToArtwork(artwork.getX(), artwork.getZ(), engine.camX, engine.camZ, yaw);
-    if ((detectionDistance <= maxDistance || actualDistance <= maxDistance) && angle <= radians(58)) {
+    if (actualDistance <= maxDistance && angle <= radians(18)) {
       engine.considerPainting(artwork, angle, actualDistance);
     }
   }
@@ -135,7 +133,7 @@ class Room1_Mythology {
     float actualDistance = artwork.distanceToVisitor(engine.camX, engine.camZ);
     float detectionDistance = artwork.distanceToVisitor(visitorX, visitorZ);
     float angle = angleToArtwork(artwork.getX(), artwork.getZ(), engine.camX, engine.camZ, yaw);
-    if ((detectionDistance <= maxDistance || actualDistance <= maxDistance) && angle <= radians(58)) {
+    if (actualDistance <= maxDistance && angle <= radians(18)) {
       engine.considerStatue(artwork, angle, actualDistance);
     }
   }

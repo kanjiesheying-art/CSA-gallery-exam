@@ -37,10 +37,10 @@ class Room2_StudentTemplate {
 
   private void drawShell(GalleryEngine engine) {
     engine.drawStandardRoomWalls(false, true,
-      color(113, 102, 85),
-      color(108, 118, 111),
-      color(111, 133, 122),
-      color(119, 140, 129));
+      color(60, 60, 60),
+      color(186, 190, 194),
+      color(242, 243, 245),
+      color(242, 243, 245));
     for (int z = -360; z <= 360; z += 360) engine.drawIronRib(z);
     for (int side = -1; side <= 1; side += 2) engine.drawRivetStrip(side * 232);
     for (int zPos = -560; zPos <= 560; zPos += 140) engine.drawCeilingBeam(zPos);

@@ -1,2 +1,6 @@
 .DS_Store
 *.zip
+
+# 本地保留、不入库
+作品/
+代码/APCSA_GalleryStarter_2.3/

@@ -6,7 +6,7 @@
 // the gallery floor at coordinates (x, z).
 // - Supports loading 3D .obj models from data/ (e.g., "statue.obj", "vase.obj")
 //   OR built-in Renaissance marble styles ("VENUS_MARBLE", "MEDICI_BUST", "URN").
-// - Supports pedestal types: "BLOCK", "ROTATING" (twisted column), or "COLUMN".
+// - Supports BLOCK, ROTATING, COLUMN and rectangular CAST_IRON pedestals.
 // - Includes collidesWithVisitor(nextX, nextZ) so visitors cannot walk through
 //   the pedestal, and isVisitorNear(camX, camZ) to show the AP 2D Art HUD!
 // ============================================================================
@@ -47,7 +47,15 @@ class Statue {
       float rotatingSpeed,
       String formAndContent,
       String historicalContext) {
+    this(engine, title, sculptor, yearAndMedium, modelOrStyle, x, z, pedestalType,
+      rotatingSpeed, formAndContent, historicalContext, null, false);
+  }
 
+  // A supplied exhibit photo can accompany a detailed, single-atlas triangle mesh.
+  public Statue(
+      GalleryEngine engine, String title, String sculptor, String yearAndMedium,
+      String modelOrStyle, float x, float z, String pedestalType, float rotatingSpeed,
+      String formAndContent, String historicalContext, String previewFile, boolean batchTriangles) {
     this.title = title;
     this.sculptor = sculptor;
     this.yearAndMedium = yearAndMedium;
@@ -62,9 +70,13 @@ class Statue {
 
     if (engine != null) {
       this.plaqueImage = engine.createWallPlaqueTexture(title, sculptor, yearAndMedium);
-      this.previewImage = engine.createStatuePreviewThumbnail(title, sculptor, modelOrStyle);
+      this.previewImage = previewFile == null ? null : loadImage(previewFile);
       if (modelOrStyle != null && modelOrStyle.toLowerCase().endsWith(".obj")) {
-        engine.loadNormalizedObjStatue(this, modelOrStyle);
+        engine.loadNormalizedObjStatue(this, modelOrStyle, batchTriangles);
+      }
+      if (this.previewImage == null) {
+        this.previewImage = objModel == null ? engine.createStatuePreviewThumbnail(title, sculptor, modelOrStyle)
+                                            : engine.renderModelThumbnail(this);
       }
     }
   }
@@ -93,7 +105,8 @@ class Statue {
 
   // --- [AP CSA UNIT 2] Boolean Return: Proximity Check for Curator HUD ---
   public boolean isVisitorNear(float visitorX, float visitorZ) {
-    return distanceToVisitor(visitorX, visitorZ) < 120.0f;
+    return distanceToVisitor(visitorX, visitorZ) < 195.0f
+        && engine.inView(visitorX, visitorZ, x, 43 - modelHalfHeight, z);
   }
 
   // --- [AP CSA UNIT 2] Boolean Return: Pedestal Collision Check ---

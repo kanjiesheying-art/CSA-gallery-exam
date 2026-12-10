@@ -13,11 +13,13 @@ class Room1_Mythology {
   private Statue westFloorStatue;
   private Statue eastFloorStatue;
   private GalleryLight roomLight;
+  private final Painting[] paintings;
 
   public Room1_Mythology(GalleryEngine engine) {
     this.roomTitle = "百骸机生 | Biomorphic Mechanisms";
     this.curatorNames = "Curated by: AP CSA & AP 2D Art";
-    this.roomLight = new GalleryLight("Soft Ivory Daylight", "NATURAL_DAYLIGHT", 1.12f);
+    this.roomLight = new GalleryLight("Gallery White",
+      153, 154, 156, 252, 253, 255, -80, -219, 240, 1.04f);
 
     this.westPainting = new Painting(engine,
       "薄翼起拍 | First Wingbeat", "数字图像 · Digital Image", "Digital intaglio style",
@@ -47,30 +49,56 @@ class Room1_Mythology {
       "四翼同轴 | Four Wings, One Shaft", "数字雕塑 · Digital sculpture", "Wire, paper membrane, thread and wood",
       "M05_wing_shaft.obj", -230.0f, 80.0f, "ROTATING", 12.0f,
       "四只弯丝翅膀围绕胸节共用转轴，纸膜只覆盖部分翅面。红线把薄膜扎在翼骨上，轴下推杆连接各翼。",
-      "沿侧上方观看，可见薄膜剪边、镂空翅格与转轴关系；作品以可见的连接结构表现振翼机制。"
+      "沿侧上方观看，可见薄膜剪边、镂空翅格与转轴关系；作品以可见的连接结构表现振翼机制。", null, true
     );
     this.eastFloorStatue = new Statue(engine,
       "开荚时刻 | The Opening Hour", "数字雕塑 · Digital sculpture", "Fiber pod shell, wood and metal sleeve",
       "M06_pod_linkage.obj", 230.0f, 80.0f, "BLOCK", -9.0f,
       "五瓣果荚向不同角度卷开，一瓣边缘留有裂口，另一瓣内侧仍粘着种子。推杆在铰点处接上滑套。",
-      "雕塑把果荚开裂定格在一个瞬间，沿荚壳向下追踪推杆、铰点与滑套的动力传递。"
+      "雕塑把果荚开裂定格在一个瞬间，沿荚壳向下追踪推杆、铰点与滑套的动力传递。", null, true
     );
-  }
-
-  // 只画外壳（用于邻室预绘制，不加载展品与灯光）
-  public void displayShellOnly(GalleryEngine engine) {
-    drawShell(engine);
+    paintings = new Painting[]{westPainting,eastPainting,northLeftPainting,northRightPainting};
+    roomLight.fitTracks(westPainting, eastPainting, northLeftPainting, northRightPainting, westFloorStatue, eastFloorStatue);
   }
 
   private void drawShell(GalleryEngine engine) {
-    engine.drawStandardRoomWalls(false, false,
-      color(60, 60, 60),
-      color(186, 190, 194),
-      color(242, 243, 245),
-      color(242, 243, 245));
-    for (int zPos = -560; zPos <= 560; zPos += 140) engine.drawCeilingBeam(zPos);
-    for (int z = -360; z <= 360; z += 360) engine.drawIronRib(z);
+    engine.drawStandardRoomWalls(true, false,
+      #3C3C3C,
+      #BABEC2,
+      #F2F3F5,
+      #F2F3F5);
+    drawLeafMotifs();
+    engine.drawStudyCeiling();
     for (int side = -1; side <= 1; side += 2) engine.drawRivetStrip(side * 232);
+  }
+
+  private void drawLeafMotifs() {
+    pushStyle();
+    noStroke();
+    for (int i = 0; i < 12; i++) {
+      float x = (i % 4 - 1.5f) * 210.0f;
+      float z = (i / 4 - 1.0f) * 330.0f;
+      pushMatrix();
+      translate(x, 127.4f, z);
+      rotateY((i % 2 == 0) ? 0.35f : -0.35f);
+      fill(133, 169, 142, 105);
+      for (int leaf = 0; leaf < 3; leaf++) {
+        pushMatrix();
+        rotateY((leaf - 1) * 0.48f);
+        translate(0, 0, (leaf - 1) * 21.0f);
+        beginShape();
+        vertex(-8, 0, 0); vertex(-2, -0.4f, -17); vertex(0, 0, -26);
+        vertex(3, -0.4f, -17); vertex(8, 0, 0); vertex(0, 0, 4);
+        endShape(CLOSE);
+        popMatrix();
+      }
+      stroke(112, 151, 122, 130);
+      strokeWeight(1.2f);
+      line(0, -0.2f, -24, 0, -0.2f, 24);
+      noStroke();
+      popMatrix();
+    }
+    popStyle();
   }
 
   public void display(GalleryEngine engine) {
@@ -88,78 +116,48 @@ class Room1_Mythology {
     engine.drawClosedDoorwayPanel("SOUTH", "百骸机生 · 展厅入口");
   }
 
-  public void drawNorthClosedWall(GalleryEngine engine) {
-    engine.drawClosedDoorwayPanel("NORTH", "百骸机生 · 展厅出口");
-  }
-
-  public Painting getActivePainting(float visitorX, float visitorZ) {
-    if (this.westPainting.isVisitorNear(visitorX, visitorZ)) return this.westPainting;
-    if (this.eastPainting.isVisitorNear(visitorX, visitorZ)) return this.eastPainting;
-    if (this.northLeftPainting.isVisitorNear(visitorX, visitorZ)) return this.northLeftPainting;
-    if (this.northRightPainting.isVisitorNear(visitorX, visitorZ)) return this.northRightPainting;
+  public Painting getActivePainting(float x, float z) {
+    for (Painting work : paintings) {
+      if (work.isVisitorNear(x, z)) return work;
+    }
     return null;
   }
 
-  public Statue getActiveStatue(float visitorX, float visitorZ) {
-    if (this.westFloorStatue.isVisitorNear(visitorX, visitorZ)) return this.westFloorStatue;
-    if (this.eastFloorStatue.isVisitorNear(visitorX, visitorZ)) return this.eastFloorStatue;
+  public Statue getActiveStatue(float x, float z) {
+    if (eastFloorStatue.isVisitorNear(x, z)) return eastFloorStatue;
+    if (westFloorStatue.isVisitorNear(x, z)) return westFloorStatue;
     return null;
-  }
-
-  public void selectVisibleExhibit(float visitorX, float visitorZ, float yaw, float maxDistance,
-      GalleryEngine engine) {
-    engine.clearSelectedExhibit();
-    float radius = engine.getExhibitThresholdRadius();
-    considerPainting(this.westPainting, visitorX, visitorZ, yaw, radius, engine);
-    considerPainting(this.eastPainting, visitorX, visitorZ, yaw, radius, engine);
-    considerPainting(this.northLeftPainting, visitorX, visitorZ, yaw, radius, engine);
-    considerPainting(this.northRightPainting, visitorX, visitorZ, yaw, radius, engine);
-    considerStatue(this.westFloorStatue, visitorX, visitorZ, yaw, radius, engine);
-    considerStatue(this.eastFloorStatue, visitorX, visitorZ, yaw, radius, engine);
-  }
-
-  private void considerPainting(Painting artwork, float visitorX, float visitorZ, float yaw,
-      float maxDistance, GalleryEngine engine) {
-    float actualDistance = artwork.distanceToVisitor(engine.camX, engine.camZ);
-    float detectionDistance = artwork.distanceToVisitor(visitorX, visitorZ);
-    float angle = angleToArtwork(artwork.getX(), artwork.getZ(), engine.camX, engine.camZ, yaw);
-    if (actualDistance <= maxDistance && angle <= radians(18)) {
-      engine.considerPainting(artwork, angle, actualDistance);
-    }
-  }
-
-  private void considerStatue(Statue artwork, float visitorX, float visitorZ, float yaw,
-      float maxDistance, GalleryEngine engine) {
-    float actualDistance = artwork.distanceToVisitor(engine.camX, engine.camZ);
-    float detectionDistance = artwork.distanceToVisitor(visitorX, visitorZ);
-    float angle = angleToArtwork(artwork.getX(), artwork.getZ(), engine.camX, engine.camZ, yaw);
-    if (actualDistance <= maxDistance && angle <= radians(18)) {
-      engine.considerStatue(artwork, angle, actualDistance);
-    }
-  }
-
-  private float angleToArtwork(float targetX, float targetZ, float visitorX, float visitorZ, float yaw) {
-    float dx = targetX - visitorX;
-    float dz = targetZ - visitorZ;
-    float targetYaw = atan2(dz, dx);
-    float difference = abs(targetYaw - yaw);
-    while (difference > TWO_PI) difference -= TWO_PI;
-    if (difference > PI) difference = TWO_PI - difference;
-    return difference;
   }
 
   public boolean canMoveTo(float nextX, float nextZ) {
-    boolean insideWalls = (nextX > -445.0f && nextX < 445.0f && nextZ > -545.0f && nextZ < 545.0f);
-    boolean inNorthDoorway = (nextX > -80.0f && nextX < 80.0f && nextZ <= -545.0f && nextZ > -585.0f);
-    boolean inSouthDoorway = (nextX > -80.0f && nextX < 80.0f && nextZ >= 545.0f && nextZ < 585.0f);
-    boolean hitsStatue = this.westFloorStatue.collidesWithVisitor(nextX, nextZ) || this.eastFloorStatue.collidesWithVisitor(nextX, nextZ);
-    return (insideWalls || inNorthDoorway || inSouthDoorway) && !hitsStatue;
+    boolean insideEastWestWalls = (nextX > -445.0f && nextX < 445.0f);
+    boolean insideNorthSouthWalls = (nextZ > -545.0f && nextZ < 545.0f);
+    boolean inNorthDoorwayRecess = (nextX > -80.0f && nextX < 80.0f && nextZ <= -545.0f && nextZ > -roomSpacing / 2 - 12);
+
+    boolean insideRoomOrDoor = (insideEastWestWalls && insideNorthSouthWalls) || inNorthDoorwayRecess;
+
+    // Prevent visitor from walking through either floor statue pedestal!
+    boolean hitsStatue = this.westFloorStatue.collidesWithVisitor(nextX, nextZ)
+                      || this.eastFloorStatue.collidesWithVisitor(nextX, nextZ);
+
+    return insideRoomOrDoor && !hitsStatue;
   }
 
-  public boolean isEnteringNorthDoor(float visitorX, float visitorZ) { return visitorX > -80 && visitorX < 80 && visitorZ <= -562; }
-  public boolean isEnteringSouthDoor(float visitorX, float visitorZ) { return visitorX > -80 && visitorX < 80 && visitorZ >= 562; }
+  // --- REQUIRED DOORWAY INTERFACE METHODS FOR TEACHER INTEGRATION ---
+  public boolean isEnteringNorthDoor(float visitorX, float visitorZ) {
+    return (visitorX > -80.0f && visitorX < 80.0f && visitorZ < -roomSpacing / 2);
+  }
+
+  public boolean isEnteringSouthDoor(float visitorX, float visitorZ) {
+    return (visitorX > -80.0f && visitorX < 80.0f && visitorZ > roomSpacing / 2);
+  }
+
   public String getRoomTitle() { return this.roomTitle; }
   public String getCuratorNames() { return this.curatorNames; }
+  public Painting getWestPainting() { return westPainting; }
+  public Painting getEastPainting() { return eastPainting; }
+  public Painting getNorthLeftPainting() { return northLeftPainting; }
+  public Painting getNorthRightPainting() { return northRightPainting; }
   public Statue getWestFloorStatue() { return this.westFloorStatue; }
   public Statue getEastFloorStatue() { return this.eastFloorStatue; }
   public GalleryLight getRoomLight() { return this.roomLight; }

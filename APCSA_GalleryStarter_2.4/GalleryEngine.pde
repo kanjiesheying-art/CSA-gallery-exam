@@ -4,7 +4,6 @@
 
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.util.HashMap;
 import java.util.Iterator;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
@@ -14,206 +13,265 @@ import javax.imageio.stream.ImageInputStream;
 class GalleryEngine {
   private static final long MAX_OBJ_FILE_BYTES = 20L * 1024L * 1024L;
   private static final int MAX_TEXTURE_DIMENSION = 2560;
+  static final float STUDY_MODEL_SIZE = 115.0f;
   PApplet app;
   PFont uiFont;
 
   // Visitor camera state
   public float camX = 0.0f;
-  public float camY = -15.0f;
+  private static final float STANDING_EYE_Y = -15.0f;
+  public float camY = STANDING_EYE_Y;
   public float camZ = 300.0f;
   public float yaw = -HALF_PI; // Facing North (-Z)
   public float pitch = 0.0f;
 
-  // Movement key flags
-  private boolean moveForward = false;
-  private boolean moveBackward = false;
-  private boolean moveLeft = false;
-  private boolean moveRight = false;
-  private boolean turnLeft = false;
-  private boolean turnRight = false;
+  // Speeds are in gallery units per second. Walking forward keeps the original 60 fps pace.
+  private static final float WALK_SPEED = 300.0f, STRAFE_SPEED = 255.0f, BACK_SPEED = 216.0f;
+  private static final float WALK_ACCEL = 1200.0f, WALK_BRAKE = 2000.0f;
+  private static final float TURN_SPEED = 1.92f, TURN_ACCEL = 14.0f, TURN_BRAKE = 24.0f;
+  private final boolean[] heldKeys = new boolean[128]; // Letter and arrow keys have separate slots.
+  private float velocityX, velocityZ, turnRate;
+  private static final float JUMP_SPEED = 320, GRAVITY = 1000;
+  private static final float SLIDE_DRAG = 290, SLIDE_STOP_SPEED = 12;
+  private static final float SLIDE_PUSH_SECONDS = 0.12f, SLIDE_PUSH_FACTOR = 1.35f;
+  private float slidePushLeft;
+  private float jumpHeight, upwardSpeed, eyeDrop;
+  private boolean sliding, airborne, slideJump, jumpRequested;
+  private float pendingMouseYaw, pendingMousePitch;
+  private int lastWalkMillis;
 
   // UI toggles & transition toast banner
   private boolean showCuratorCard = true;
   private boolean showControlsHelp = true;
+  private GalleryHUD hud;
+  private SteamPlacard placard;
+  private int plaqueRoomId;
+  private GalleryLight toastLight;
+  private String lightAction;
   private String toastMessage = "";
   private int toastTimer = 0;
   private GalleryLight activeRoomLight = new GalleryLight();
-  private GalleryLight lightFrom = new GalleryLight();
-  private GalleryLight lightTo = new GalleryLight();
-  private int lightFadeFrames = 0;
-  private int lightFadeDuration = 36;
+  private PMatrix3D roomView = new PMatrix3D();
+  private StudyFittings studyFittings;
   private PImage underConstructionSignTex;
-  private float[] artworkSpotAngles = new float[16];
-  private int focusedSpotIndex = -1;
-  private int focusedSpotHandle = -1;
-  private Painting selectedPainting = null;
-  private Statue selectedStatue = null;
-  private float selectedExhibitAngle = Float.POSITIVE_INFINITY;
-  private float selectedExhibitDistance = Float.POSITIVE_INFINITY;
-  private static final float EXHIBIT_FORWARD_OFFSET = 90.0f;
-  private static final float EXHIBIT_THRESHOLD_RADIUS = 120.0f;
-  private boolean draggingSpot = false;
-  private int draggedSpotHandleX = 0;
-  private int draggedSpotHandleY = 0;
-
-  // Exhibit spotlight controls (stable soft-cone rendering).
-  private float spotBrightness = 0.80f;
-  private float spotSpread = 26.0f;
-  private int spotColorIndex = 0;
-  private final HashMap<String, PShape> coneShapes = new HashMap<String, PShape>();
-  private final int[][] spotPalette = {
-    {255, 244, 218},
-    {236, 246, 255},
-    {255, 198, 120},
-    {180, 216, 255},
-    {205, 255, 208}
-  };
-  private final String[] spotPaletteNames = {
-    "Warm White", "Cool White", "Amber", "Blue", "Green"
-  };
-
-  public void adjustSpotBrightness(float delta) {
-    this.spotBrightness = constrain(this.spotBrightness + delta, 0.10f, 1.40f);
-  }
-
-  public void adjustSpotSpread(float delta) {
-    this.spotSpread = constrain(this.spotSpread + delta, 8.0f, 55.0f);
-  }
-
-  public void cycleSpotColor() {
-    this.spotColorIndex = (this.spotColorIndex + 1) % this.spotPalette.length;
-  }
-
-  public String getSpotlightSummary() {
-    return this.spotPaletteNames[this.spotColorIndex]
-      + " | Bright " + nf(this.spotBrightness * 100.0f, 0, 0) + "%"
-      + " | Angle " + nf(this.spotSpread, 0, 0) + "deg";
-  }
-
-  private int[] spotColor() {
-    return this.spotPalette[this.spotColorIndex];
-  }
-
-  private float spotScale() {
-    return tan(radians(this.spotSpread)) / tan(radians(26.0f));
-  }
 
   public GalleryEngine(PApplet app) {
     this.app = app;
-    this.uiFont = app.createFont("SansSerif", 18, true);
+    lastWalkMillis = app.millis();
+    hud = new GalleryHUD();
+    placard = new SteamPlacard();
+    this.uiFont = app.createFont("Microsoft YaHei UI", 18, true);
     app.textFont(this.uiFont);
     app.textureMode(NORMAL);
+    studyFittings = new StudyFittings();
   }
 
   // --------------------------------------------------------------------------
   // 1. CAMERA & MOVEMENT CONTROLLER
   // --------------------------------------------------------------------------
-  public void updateCamera(int currentRoomId, Room1_Mythology room1, Room2_StudentTemplate room2) {
-    float turnSpeed = 0.032f;
-    if (turnLeft)  yaw -= turnSpeed;
-    if (turnRight) yaw += turnSpeed;
+  public synchronized int updateCamera(int roomId, Room1_Mythology room1, Room2_StudentTemplate room2) {
+    int now = app.millis();
+    float elapsed = constrain((now - lastWalkMillis) * 0.001f, 0, 0.1f);
+    lastWalkMillis = now;
+    if (toastTimer > 0) toastTimer--;
+    if (elapsed == 0) return roomId;
 
-    float moveSpeed = 5.0f;
-    float forwardX = cos(yaw);
-    float forwardZ = sin(yaw);
-    float rightX = cos(yaw + HALF_PI);
-    float rightZ = sin(yaw + HALF_PI);
+    float forward = (heldKeys['W'] || heldKeys[UP] ? 1 : 0) - (heldKeys['S'] || heldKeys[DOWN] ? 1 : 0);
+    float side = (heldKeys['D'] ? 1 : 0) - (heldKeys['A'] ? 1 : 0);
+    int turn = (heldKeys['E'] || heldKeys[RIGHT] ? 1 : 0) - (heldKeys['Q'] || heldKeys[LEFT] ? 1 : 0);
+    float length = sqrt(forward * forward + side * side);
+    if (length > 0) {
+      forward /= length;
+      side /= length;
+    }
+    float pace = lerp(STRAFE_SPEED, forward < 0 ? BACK_SPEED : WALK_SPEED, forward * forward);
 
-    float dx = 0.0f;
-    float dz = 0.0f;
-    if (moveForward)  { dx += forwardX * moveSpeed; dz += forwardZ * moveSpeed; }
-    if (moveBackward) { dx -= forwardX * moveSpeed; dz -= forwardZ * moveSpeed; }
-    if (moveLeft)     { dx -= rightX * moveSpeed;   dz -= rightZ * moveSpeed; }
-    if (moveRight)    { dx += rightX * moveSpeed;   dz += rightZ * moveSpeed; }
+    // Small steps keep collisions and the shared doorway consistent on slower frames.
+    int steps = ceil(elapsed * 120);
+    float dt = elapsed / steps;
+    for (int i = 0; i < steps; i++) {
+      updateLook(turn, dt);
+      float facingX = cos(yaw), facingZ = sin(yaw);
+      float targetX = (forward * facingX - side * facingZ) * pace;
+      float targetZ = (forward * facingZ + side * facingX) * pace;
+      if (jumpRequested && !airborne) {
+        airborne = true;
+        slideJump = sliding;
+        upwardSpeed = JUMP_SPEED;
+        sliding = false;
+      }
+      jumpRequested = false;
 
-    float nextX = camX + dx;
-    float nextZ = camZ + dz;
+      float previousX = velocityX, previousZ = velocityZ;
+      if (sliding) {
+        advanceSlide(dt);
+      } else if (!airborne || (!slideJump && length > 0)) {
+        steerWalk(targetX, targetZ, dt);
+      }
+      moveWithinRoom(previousX, previousZ, dt, roomId, room1, room2);
+      if (sliding && !hasSlideMomentum()) {
+        sliding = false;
+        velocityX = velocityZ = 0;
+      }
+      updateEyeHeight(dt);
 
-    if (currentRoomId == 1) {
-      if (room1.canMoveTo(nextX, camZ)) camX = nextX;
-      if (room1.canMoveTo(camX, nextZ)) camZ = nextZ;
-    } else if (currentRoomId == 2) {
-      if (room2 != null) {
-        if (room2.canMoveTo(nextX, camZ)) camX = nextX;
-        if (room2.canMoveTo(camX, nextZ)) camZ = nextZ;
-      } else {
-        currentRoomId = 1;
+      if (roomId == 1 && room1.isEnteringNorthDoor(camX, camZ)) {
+        camZ += roomSpacing;
+        roomId = 2;
+      } else if (roomId == 2 && room2.isEnteringSouthDoor(camX, camZ)) {
+        camZ -= roomSpacing;
+        roomId = 1;
       }
     }
+    return roomId;
+  }
 
-    if (toastTimer > 0) {
-      toastTimer--;
+  private void updateLook(int turn, float dt) {
+    float rateChange = (turn == 0 || turn * turnRate < 0 ? TURN_BRAKE : TURN_ACCEL) * dt;
+    float previousRate = turnRate;
+    turnRate += constrain(turn * TURN_SPEED - turnRate, -rateChange, rateChange);
+    yaw += (previousRate + turnRate) * 0.5f * dt;
+
+    // Apply the full drag angle with a short filter (95% within 40 ms).
+    float decay = exp(-75.0f * dt);
+    float yawLeft = pendingMouseYaw * decay, pitchLeft = pendingMousePitch * decay;
+    if (abs(yawLeft) < 0.00001f) yawLeft = 0;
+    if (abs(pitchLeft) < 0.00001f) pitchLeft = 0;
+    yaw += pendingMouseYaw - yawLeft;
+    pitch += pendingMousePitch - pitchLeft;
+    pendingMouseYaw = yawLeft;
+    pendingMousePitch = pitchLeft;
+  }
+
+  private boolean hasSlideMomentum() {
+    return velocityX * velocityX + velocityZ * velocityZ > SLIDE_STOP_SPEED * SLIDE_STOP_SPEED;
+  }
+
+  private void startSlide() {
+    float speed = sqrt(velocityX * velocityX + velocityZ * velocityZ);
+    float forwardSpeed = velocityX * cos(yaw) + velocityZ * sin(yaw);
+    // Include forward diagonals. Sideways and backward slides coast from the outset.
+    slidePushLeft = forwardSpeed > 0.5f * speed ? SLIDE_PUSH_SECONDS : 0;
+    sliding = true;
+  }
+
+  private void advanceSlide(float dt) {
+    float speed = sqrt(velocityX * velocityX + velocityZ * velocityZ);
+    if (speed == 0) return;
+    float pushTime = min(dt, slidePushLeft);
+    float nextSpeed = speed;
+    if (pushTime > 0) {
+      nextSpeed = min(WALK_SPEED * SLIDE_PUSH_FACTOR,
+                      speed * pow(SLIDE_PUSH_FACTOR, pushTime / SLIDE_PUSH_SECONDS));
+      slidePushLeft -= pushTime;
+    }
+    // Apply friction for any portion of this step after the push ends.
+    nextSpeed = max(0, nextSpeed - SLIDE_DRAG * (dt - pushTime));
+    velocityX *= nextSpeed / speed;
+    velocityZ *= nextSpeed / speed;
+  }
+
+  private void updateEyeHeight(float dt) {
+    if (airborne) {
+      jumpHeight += upwardSpeed * dt - 0.5f * GRAVITY * dt * dt;
+      upwardSpeed -= GRAVITY * dt;
+      if (jumpHeight <= 0) {
+        jumpHeight = upwardSpeed = 0;
+        airborne = slideJump = false;
+      }
+    }
+    float targetDrop = sliding ? 68 : 0;
+    eyeDrop = lerp(eyeDrop, targetDrop, 1 - exp(-16 * dt));
+    camY = STANDING_EYE_Y + eyeDrop - jumpHeight;
+  }
+
+  private void steerWalk(float targetX, float targetZ, float dt) {
+    float changeX = targetX - velocityX, changeZ = targetZ - velocityZ;
+    float change = sqrt(changeX * changeX + changeZ * changeZ);
+    // Brake more firmly than we start, including the first half of a reversal.
+    boolean slowing = velocityX * changeX + velocityZ * changeZ < 0;
+    float maxChange = (airborne ? 320 : (slowing ? WALK_BRAKE : WALK_ACCEL)) * dt;
+    if (change > maxChange) {
+      velocityX += changeX * (maxChange / change);
+      velocityZ += changeZ * (maxChange / change);
+    } else {
+      velocityX = targetX;
+      velocityZ = targetZ;
+    }
+
+  }
+
+  private void moveWithinRoom(float previousX, float previousZ, float dt, int roomId,
+                              Room1_Mythology room1, Room2_StudentTemplate room2) {
+    float nextX = camX + (previousX + velocityX) * 0.5f * dt;
+    float nextZ = camZ + (previousZ + velocityZ) * 0.5f * dt;
+    if (nextX != camX) {
+      if (roomId == 1 ? room1.canMoveTo(nextX, camZ) : room2.canMoveTo(nextX, camZ)) camX = nextX;
+      else velocityX = 0;
+    }
+    if (nextZ != camZ) {
+      if (roomId == 1 ? room1.canMoveTo(camX, nextZ) : room2.canMoveTo(camX, nextZ)) camZ = nextZ;
+      else velocityZ = 0;
     }
   }
 
-  public void teleportVisitor(float newX, float newZ, float newYaw, String bannerText) {
+  private void resetMotion() {
+    velocityX = velocityZ = turnRate = 0;
+    jumpHeight = upwardSpeed = eyeDrop = 0;
+    slidePushLeft = 0;
+    sliding = airborne = slideJump = jumpRequested = false;
+    camY = STANDING_EYE_Y;
+    pendingMouseYaw = pendingMousePitch = 0;
+    lastWalkMillis = app.millis();
+  }
+
+  public synchronized void releaseMovementKeys() {
+    java.util.Arrays.fill(heldKeys, false);
+    resetMotion();
+  }
+
+  public synchronized void teleportVisitor(float newX, float newZ, float newYaw, String bannerText) {
+    resetMotion();
     this.camX = newX;
     this.camZ = newZ;
     this.yaw = newYaw;
     this.pitch = 0.0f;
-    this.toastMessage = bannerText;
-    this.toastTimer = 150;
+    showToast(bannerText, 150);
   }
 
   // Preserves visitor's exact look angle (yaw & pitch) when walking continuously through an open doorway!
-  public void seamlessDoorwayStep(float newX, float newZ, String bannerText) {
-    this.camX = newX;
-    this.camZ = newZ;
-    this.toastMessage = bannerText;
-    this.toastTimer = 140;
+  public boolean inView(float visitorX, float visitorZ, float x, float y, float z) {
+    float dx = x - visitorX, dy = y - camY, dz = z - visitorZ;
+    float alongView = (dx * cos(yaw) + dz * sin(yaw)) * cos(pitch) + dy * sin(pitch);
+    return alongView >= 0.866f * sqrt(dx * dx + dy * dy + dz * dz); // 30 degrees
+  }
+
+  // Conservative horizontal frustum test for the whole archway. Accounting for
+  // its width/height and maximum camera pitch keeps the far room visible at the sill.
+  public boolean canSeeDoor(float doorZ) {
+    float dx = -camX, dz = doorZ-camZ;
+    float ahead = dx*cos(yaw) + dz*sin(yaw);
+    float sideways = abs(dz*cos(yaw) - dx*sin(yaw));
+    float halfAngle = atan(tan(PI/6) * width/height / cos(0.45f)) + 0.12f;
+    return ahead > -175 && sideways*cos(halfAngle) - ahead*sin(halfAngle) < 175;
   }
 
   public void showToast(String bannerText, int durationFrames) {
+    toastLight = null;
+    lightAction = null;
     this.toastMessage = bannerText;
     this.toastTimer = durationFrames;
   }
 
-  public boolean inView(float visitorX, float visitorZ, float x, float y, float z) {
-    float dx = x - visitorX, dy = y - camY, dz = z - visitorZ;
-    float alongView = (dx * cos(yaw) + dz * sin(yaw)) * cos(pitch) + dy * sin(pitch);
-    return alongView >= 0.866f * sqrt(dx * dx + dy * dy + dz * dz);
+  public void showLightToast(GalleryLight light, String action, int durationFrames) {
+    toastLight = light;
+    lightAction = action;
+    toastMessage = null;
+    toastTimer = durationFrames;
   }
-
-  public boolean canSeeDoor(float doorZ) {
-    float dx = -camX, dz = doorZ - camZ;
-    float ahead = dx * cos(yaw) + dz * sin(yaw);
-    float sideways = abs(dz * cos(yaw) - dx * sin(yaw));
-    float halfAngle = atan(tan(PI / 6) * width / height / cos(0.45f)) + 0.12f;
-    return ahead > -175 && sideways * cos(halfAngle) - ahead * sin(halfAngle) < 175;
-  }
-
-  public void clearSelectedExhibit() {
-    selectedPainting = null;
-    selectedStatue = null;
-    selectedExhibitAngle = Float.POSITIVE_INFINITY;
-    selectedExhibitDistance = Float.POSITIVE_INFINITY;
-  }
-
-  public void considerPainting(Painting candidate, float angle, float distance) {
-    considerExhibit(candidate, null, angle, distance);
-  }
-
-  public void considerStatue(Statue candidate, float angle, float distance) {
-    considerExhibit(null, candidate, angle, distance);
-  }
-
-  private void considerExhibit(Painting painting, Statue statue, float angle, float distance) {
-    if (distance < selectedExhibitDistance - 0.0001f ||
-        (abs(distance - selectedExhibitDistance) <= 0.0001f && angle < selectedExhibitAngle)) {
-      selectedPainting = painting;
-      selectedStatue = statue;
-      selectedExhibitAngle = angle;
-      selectedExhibitDistance = distance;
-    }
-  }
-
-  public float getExhibitForwardOffset() { return EXHIBIT_FORWARD_OFFSET; }
-  public float getExhibitThresholdRadius() { return EXHIBIT_THRESHOLD_RADIUS; }
-  public Painting getSelectedPainting() { return selectedPainting; }
-  public Statue getSelectedStatue() { return selectedStatue; }
 
   public void begin3DScene() {
-    background(218, 228, 229);
+    background(24, 22, 20);
     perspective(PI / 3.0f, (float) width / (float) height, 5.0f, 4500.0f);
 
     float lookX = camX + cos(yaw) * cos(pitch) * 100.0f;
@@ -221,171 +279,49 @@ class GalleryEngine {
     float lookZ = camZ + sin(yaw) * cos(pitch) * 100.0f;
     camera(camX, camY, camZ, lookX, lookY, lookZ, 0, 1, 0);
 
-    enableActiveRoomOpenGLLights();
   }
 
   public void applyRoomLight(GalleryLight light) {
     if (light == null) return;
-    if (this.activeRoomLight != light && this.lightFadeFrames <= 0) beginLightFade(light);
-    else if (this.activeRoomLight == light) this.activeRoomLight = light;
+    getMatrix(roomView);
+    light.updateFade();
+    this.activeRoomLight = light;
     enableActiveRoomOpenGLLights();
-    drawCeilingLightFixture(light);
-  }
-
-  public void beginLightFade(GalleryLight target) {
-    if (target == null) return;
-    this.lightFrom = copyLight(this.activeRoomLight);
-    this.lightTo = copyLight(target);
-    this.lightFadeFrames = lightFadeDuration;
-    this.activeRoomLight = target;
-  }
-
-  private GalleryLight copyLight(GalleryLight src) {
-    if (src == null) return new GalleryLight();
-    return new GalleryLight(src.getLightName(), src.getAmbientRed(), src.getAmbientGreen(), src.getAmbientBlue(),
-      src.getSpotRed(), src.getSpotGreen(), src.getSpotBlue(), src.getLightX(), src.getLightY(), src.getLightZ(), src.getIntensity());
-  }
-
-  private float lightBlend() {
-    if (lightFadeFrames <= 0) return 1.0f;
-    float t = 1.0f - lightFadeFrames / (float) lightFadeDuration;
-    t = t * t * (3.0f - 2.0f * t);
-    lightFadeFrames--;
-    return t;
-  }
-
-  private float blended(int a, int b, float t) { return a + (b - a) * t; }
-
-  public GalleryLight getActiveRoomLight() {
-    if (this.activeRoomLight == null) {
-      this.activeRoomLight = new GalleryLight();
-    }
-    return this.activeRoomLight;
+    light.tracks.drawFixtures(light);
   }
 
   private void enableActiveRoomOpenGLLights() {
     noLights();
     GalleryLight light = (this.activeRoomLight != null) ? this.activeRoomLight : new GalleryLight();
-    float blend = lightBlend();
-    GalleryLight from = (lightFrom == null) ? light : lightFrom;
-    GalleryLight to = (lightTo == null) ? light : lightTo;
-    float mult = blended(round(from.getIntensity()*1000), round(to.getIntensity()*1000), blend) / 1000.0f;
+    float mult = light.getIntensity();
 
-    lightFalloff(0.85f, 0.0005f, 0.0000003f);
-    lightSpecular(0, 0, 0);
-
-    ambientLight(
-      constrain(blended(from.getAmbientRed(),to.getAmbientRed(),blend) * mult, 18, 210),
-      constrain(blended(from.getAmbientGreen(),to.getAmbientGreen(),blend) * mult, 18, 210),
-      constrain(blended(from.getAmbientBlue(),to.getAmbientBlue(),blend) * mult, 18, 210)
-    );
-    directionalLight(
-      constrain(blended(from.getSpotRed(),to.getSpotRed(),blend) * 0.45f * mult, 10, 140),
-      constrain(blended(from.getSpotGreen(),to.getSpotGreen(),blend) * 0.45f * mult, 10, 140),
-      constrain(blended(from.getSpotBlue(),to.getSpotBlue(),blend) * 0.45f * mult, 10, 140),
-      0.22f, 0.88f, -0.32f
-    );
-    pointLight(
-      constrain(blended(from.getSpotRed(),to.getSpotRed(),blend) * 0.72f * mult, 15, 190),
-      constrain(blended(from.getSpotGreen(),to.getSpotGreen(),blend) * 0.72f * mult, 15, 190),
-      constrain(blended(from.getSpotBlue(),to.getSpotBlue(),blend) * 0.72f * mult, 15, 190),
-      light.getLightX(), light.getLightY(), light.getLightZ()
-    );
-  }
-
-  private void drawCeilingLightFixture(GalleryLight light) {
     pushMatrix();
-    translate(light.getLightX(), light.getLightY(), light.getLightZ());
-    noStroke();
-
-    fill(186, 190, 194);
-    pushMatrix();
-    translate(0, -14.0f, 0);
-    box(136, 8, 136);
+    setMatrix(roomView);
+    ambientLight(light.getAmbientRed() * mult * 0.84f, light.getAmbientGreen() * mult * 0.84f,
+                 light.getAmbientBlue() * mult * 0.84f);
+    directionalLight(56 * mult, 53 * mult, 48 * mult, 0.25f, 0.8f, -0.35f);
+    light.tracks.enableSpots(light);
     popMatrix();
-
-    noLights();
-    float glow = constrain(light.getIntensity() * 1.15f, 0.35f, 1.0f);
-    fill(
-      252,
-      253,
-      255
-    );
-    pushMatrix();
-    translate(0, -9.0f, 0);
-    box(116, 4, 116);
-    popMatrix();
-    popMatrix();
-
-    enableActiveRoomOpenGLLights();
   }
 
   // --------------------------------------------------------------------------
   // 2. ARCHITECTURE & DOORWAY RENDERING
   // --------------------------------------------------------------------------
   public void drawStandardRoomWalls(boolean northDoorOpen, boolean southDoorOpen) {
+    drawStandardRoomWalls(northDoorOpen, southDoorOpen, color(146, 94, 72),
+      color(92, 68, 48), color(234, 227, 212), color(230, 223, 208));
+  }
+
+  public void drawStandardRoomWalls(boolean northDoorOpen, boolean southDoorOpen,
+      int floorColor, int ceilingColor, int sideWallColor, int endWallColor) {
     float floorY = 130.0f;
-    float ceilY = -250.0f;
-    float roomH = floorY - ceilY;
-    float midY = (floorY + ceilY) * 0.5f;
 
     noStroke();
 
-    pushMatrix();
-    translate(0, floorY + 2, 0);
-    fill(60, 60, 60);
-    box(1020, 4, 1220);
-    popMatrix();
+    activeRoomLight.tracks.drawSurfaces(activeRoomLight, floorColor, ceilingColor, sideWallColor, endWallColor, roomView);
+    enableActiveRoomOpenGLLights();
 
-    pushMatrix();
-    translate(0, ceilY - 4, 0);
-    fill(186, 190, 194);
-    box(1020, 8, 1220);
-    popMatrix();
-
-    fill(242, 243, 245);
-    pushMatrix();
-    translate(-504, midY, 0);
-    box(8, roomH, 1208);
-    popMatrix();
-
-    pushMatrix();
-    translate(504, midY, 0);
-    box(8, roomH, 1208);
-    popMatrix();
-
-    fill(242, 243, 245);
-    pushMatrix();
-    translate(-297.5f, midY, -604);
-    box(405, roomH, 8);
-    popMatrix();
-
-    pushMatrix();
-    translate(297.5f, midY, -604);
-    box(405, roomH, 8);
-    popMatrix();
-
-    pushMatrix();
-    translate(0, -185.0f, -604);
-    box(190, 130, 8);
-    popMatrix();
-
-    pushMatrix();
-    translate(-297.5f, midY, 604);
-    box(405, roomH, 8);
-    popMatrix();
-
-    pushMatrix();
-    translate(297.5f, midY, 604);
-    box(405, roomH, 8);
-    popMatrix();
-
-    pushMatrix();
-    translate(0, -185.0f, 604);
-    box(190, 130, 8);
-    popMatrix();
-
-    fill(242, 243, 245);
+    fill(106, 110, 114);
     pushMatrix(); translate(-498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
     pushMatrix(); translate(498, floorY - 12, 0);  box(6, 24, 1200); popMatrix();
     drawCornerPilaster(-494, -594);
@@ -394,49 +330,93 @@ class GalleryEngine {
     drawCornerPilaster(494, 594);
   }
 
-  public void drawStandardRoomWalls(boolean northDoorOpen, boolean southDoorOpen,
-      int floorColor, int ceilingColor, int sideWallColor, int endWallColor) {
-    float floorY = 130.0f, ceilY = -250.0f, roomH = floorY - ceilY, midY = (floorY + ceilY) * 0.5f;
-    noStroke();
-    fill(floorColor); pushMatrix(); translate(0, floorY + 2, 0); box(1020, 4, 1220); popMatrix();
-    fill(ceilingColor); pushMatrix(); translate(0, ceilY - 4, 0); box(1020, 8, 1220); popMatrix();
-    fill(sideWallColor);
-    pushMatrix(); translate(-504, midY, 0); box(8, roomH, 1208); popMatrix();
-    pushMatrix(); translate(504, midY, 0); box(8, roomH, 1208); popMatrix();
-    fill(endWallColor);
-    if (northDoorOpen) {
-      pushMatrix(); translate(-297.5f, midY, -604); box(405, roomH, 8); popMatrix();
-      pushMatrix(); translate(297.5f, midY, -604); box(405, roomH, 8); popMatrix();
-      pushMatrix(); translate(0, -185, -604); box(190, 130, 8); popMatrix();
-    } else { pushMatrix(); translate(0, midY, -604); box(1016, roomH, 8); popMatrix(); }
-    if (southDoorOpen) {
-      pushMatrix(); translate(-297.5f, midY, 604); box(405, roomH, 8); popMatrix();
-      pushMatrix(); translate(297.5f, midY, 604); box(405, roomH, 8); popMatrix();
-      pushMatrix(); translate(0, -185, 604); box(190, 130, 8); popMatrix();
-    } else { pushMatrix(); translate(0, midY, 604); box(1016, roomH, 8); popMatrix(); }
-    fill(242, 243, 245);
-    pushMatrix(); translate(-498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
-    pushMatrix(); translate(498, floorY - 12, 0); box(6, 24, 1200); popMatrix();
-    drawCornerPilaster(-494, -594); drawCornerPilaster(494, -594); drawCornerPilaster(-494, 594); drawCornerPilaster(494, 594);
-  }
-
   private void drawCornerPilaster(float px, float pz) {
-    fill(150, 140, 131);
+    fill(102, 106, 110);
     pushMatrix();
     translate(px, -60, pz);
     box(18, 380, 18);
     popMatrix();
   }
 
+  // A shallow parabolic rib with a narrow flange and a bracket at either end.
+  public void drawIronRib(int z) {
+    drawIronRib(z, color(64,73,72), color(119,101,73), color(65,72,69));
+  }
+
+  public void drawIronRib(int z, int web, int flange, int bracket) {
+    drawIronRib(z,web,flange,bracket,null);
+  }
+
+  private void drawIronRib(int z, int web, int flange, int bracket, PShape bevelledFlange) {
+    pushMatrix();
+    translate(0, 0, z);
+    noStroke();
+    for (int x = -492; x < 492; x += 82) {
+      int nextX = x + 82;
+      float y = -240 + 80 * sq(x / 492.0f);
+      float nextY = -240 + 80 * sq(nextX / 492.0f);
+      float span = dist(x, y, nextX, nextY);
+      pushMatrix();
+      translate((x + nextX) / 2.0f, (y + nextY) / 2.0f, 0);
+      rotateZ(atan2(nextY - y, nextX - x));
+      fill(web);
+      box(span + 1, 12, 10);
+      translate(0, 6, 0);
+      fill(flange);
+      if (bevelledFlange == null) {
+        box(span + 1, 3, 19);
+      } else {
+        scale((span+1)/83,1,1);
+        shape(bevelledFlange);
+      }
+      popMatrix();
+    }
+    for (int side = -1; side <= 1; side += 2) {
+      pushMatrix();
+      translate(side * 493, -150, 0);
+      fill(bracket);
+      box(14, 40, 28);
+      popMatrix();
+    }
+    popMatrix();
+  }
+
+  public void drawRivetStrip(int x) {
+    pushMatrix();
+    translate(x, 128.8f, 0);
+    fill(77, 77, 69);
+    box(8, 1.4f, 1180);
+    fill(170, 141, 95);
+    for (int z = -560; z <= 560; z += 40) {
+      pushMatrix();
+      translate(0, -0.9f, z);
+      rotateY(QUARTER_PI);
+      box(3.1f, 0.9f, 3.1f);
+      popMatrix();
+    }
+    popMatrix();
+  }
+
+  public void drawStudyCeiling() {
+    pushStyle();
+    activeRoomLight.tracks.enableSteelLight(activeRoomLight);
+    specular(82,85,90);
+    shininess(35);
+    for (int z=-560; z<=560; z+=140) drawCeilingBeam(z);
+    for (int z=-360; z<=360; z+=360) drawIronRib(z,#535A61,#535A61,#535A61,studyFittings.ribFlange);
+    popStyle();
+    enableActiveRoomOpenGLLights();
+  }
+
   public void drawCeilingBeam(float zPos) {
     noStroke();
-    fill(83, 90, 97);
+    fill(#BABEC2);
     pushMatrix();
     translate(0, -242, zPos);
-    box(1000, 16, 22);
+    shape(studyFittings.ceilingBeam);
     popMatrix();
 
-    fill(83, 90, 97);
+    fill(#BABEC2);
     pushMatrix();
     translate(0, -233, zPos);
     box(996, 3, 6);
@@ -445,52 +425,24 @@ class GalleryEngine {
 
   public void drawFloorMedallion(float xPos, float zPos) {
     noStroke();
-    fill(199, 207, 204);
+    fill(112, 114, 116);
     pushMatrix();
     translate(xPos, 129.2f, zPos);
     box(130, 1.5f, 130);
     popMatrix();
 
-    fill(232, 226, 211);
+    fill(222, 216, 204);
     pushMatrix();
     translate(xPos, 128.6f, zPos);
     box(86, 1.5f, 86);
     popMatrix();
 
-    fill(184, 116, 101);
+    fill(134, 62, 54);
     pushMatrix();
     translate(xPos, 128.0f, zPos);
     rotateY(QUARTER_PI);
     box(42, 1.5f, 42);
     popMatrix();
-  }
-
-  public void drawLeafMotifs() {
-    colorMode(RGB, 255);
-    noStroke();
-    for (int i = 0; i < 12; i++) {
-      float x = (i % 4 - 1.5f) * 210.0f;
-      float z = (i / 4 - 1.0f) * 330.0f;
-      pushMatrix();
-      translate(x, 127.4f, z);
-      rotateY((i % 2 == 0) ? 0.35f : -0.35f);
-      fill(133, 169, 142, 105);
-      for (int leaf = 0; leaf < 3; leaf++) {
-        pushMatrix();
-        rotateY((leaf - 1) * 0.48f);
-        translate(0, 0, (leaf - 1) * 21.0f);
-        beginShape();
-        vertex(-8, 0, 0); vertex(-2, -0.4f, -17); vertex(0, 0, -26);
-        vertex(3, -0.4f, -17); vertex(8, 0, 0); vertex(0, 0, 4);
-        endShape(CLOSE);
-        popMatrix();
-      }
-      stroke(112, 151, 122, 130);
-      strokeWeight(1.2f);
-      line(0, -0.2f, -24, 0, -0.2f, 24);
-      noStroke();
-      popMatrix();
-    }
   }
 
   public void drawUnderConstructionSign(String headline, String subtitle) {
@@ -546,7 +498,7 @@ class GalleryEngine {
     box(248, 116, 10);
     popMatrix();
 
-    fill(205, 163, 92);
+    fill(204, 168, 76);
     pushMatrix();
     translate(0, floorY - 128, 0);
     box(240, 108, 12);
@@ -623,18 +575,36 @@ class GalleryEngine {
   // 3. 3D STATUE & PEDESTAL RENDERING (Supports .obj models & marble styles)
   // --------------------------------------------------------------------------
   public void loadNormalizedObjStatue(Statue statue, String objFileName) {
+    loadNormalizedObjStatue(statue, objFileName, false);
+  }
+
+  public void loadNormalizedObjStatue(Statue statue, String objFileName, boolean batchTriangles) {
     File f = new File(app.dataPath(objFileName));
     if (!f.exists()) return;
     if (f.length() > MAX_OBJ_FILE_BYTES) {
       long sizeMb = f.length() / (1024L * 1024L);
       String msg = "OBJ " + objFileName + " is " + sizeMb + " MB (>20 MB limit). Using built-in marble style.";
       println("[GalleryEngine] " + msg);
-      this.toastMessage = msg;
-      this.toastTimer = 260;
+      showToast(msg, 260);
       return;
     }
     try {
-      PShape shape = app.loadShape(f.getAbsolutePath());
+      File textureFile = findObjTextureFile(f);
+      PImage atlas = textureFile == null ? null : loadSafeArtworkImage(textureFile, textureFile.getAbsolutePath());
+      PShape shape = null;
+      if (batchTriangles && atlas != null) {
+        shape = loadAtlasTriangles(f, atlas);
+      }
+      if (shape == null) {
+        shape = app.loadShape(f.getAbsolutePath());
+        if (shape != null && atlas != null) {
+          shape.setStroke(false);
+          shape.setTexture(atlas);
+          shape.setTint(color(255));
+        } else if (shape != null) {
+          shape.disableStyle();
+        }
+      }
       if (shape == null) return;
       float[] bounds = {
         Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY,
@@ -646,21 +616,7 @@ class GalleryEngine {
       float normSize = max(largestAxis, horizDiam);
       if (normSize <= 0 || Float.isInfinite(normSize)) return;
 
-      File textureFile = findObjTextureFile(f);
-      if (textureFile != null && textureFile.exists()) {
-        PImage objTex = loadSafeArtworkImage(textureFile, textureFile.getName());
-        if (objTex != null && objTex.width > 0) {
-          shape.setStroke(false);
-          shape.setTexture(objTex);
-          shape.setTint(color(255));
-        } else {
-          shape.disableStyle();
-        }
-      } else {
-        shape.disableStyle();
-      }
-
-      float targetSize = 115.0f;
+      float targetSize = "CAST_IRON".equals(statue.getPedestalType()) ? 100.0f : STUDY_MODEL_SIZE;
       float scale = targetSize / normSize;
       float halfH = (bounds[4] - bounds[1]) * scale * 0.5f;
       statue.setNormalizedModel(
@@ -674,6 +630,49 @@ class GalleryEngine {
     } catch (Exception e) {
       println("[GalleryEngine] Could not load OBJ " + objFileName + ": " + e.getMessage());
     }
+  }
+
+  // Processing normally builds one OpenGL shape per OBJ face. Both harbour
+  // sculptures have over 66,000 triangles sharing a single diffuse atlas.
+  private HarbourMotion harbourMotion;
+
+  private PShape loadAtlasTriangles(File file, PImage atlas) {
+    PShape source = new PShapeOBJ(app, file.getAbsolutePath());
+    if (source.getChildCount() == 0) return null;
+    for (int i = 0; i < source.getChildCount(); i++) {
+      if (source.getChild(i).getVertexCount() != 3) return null;
+    }
+    HarbourMotion motion = file.getName().equals("S05_harbour_engine.obj") ? new HarbourMotion() : null;
+    int[] parts = motion == null ? null : motion.readParts(file, source.getChildCount());
+    PShape[] batches = new PShape[parts == null ? 1 : HarbourMotion.PARTS];
+    for (int i=0; i<batches.length; i++) batches[i] = newAtlasMesh(atlas);
+    for (int i = 0; i < source.getChildCount(); i++) {
+      PShape face = source.getChild(i);
+      PShape mesh = batches[parts == null ? 0 : parts[i]];
+      for (int v = 0; v < 3; v++) {
+        mesh.normal(face.getNormalX(v), face.getNormalY(v), face.getNormalZ(v));
+        mesh.vertex(face.getVertexX(v), face.getVertexY(v), face.getVertexZ(v),
+                    face.getTextureU(v), face.getTextureV(v));
+      }
+    }
+    for (PShape batch : batches) batch.endShape();
+    if (parts == null) return batches[0];
+    motion.model = createShape(GROUP);
+    for (PShape batch : batches) motion.model.addChild(batch);
+    harbourMotion = motion;
+    return motion.model;
+  }
+
+  private PShape newAtlasMesh(PImage atlas) {
+    PShape mesh = app.createShape();
+    mesh.beginShape(TRIANGLES);
+    mesh.noStroke();
+    mesh.fill(255);
+    mesh.specular(125, 111, 88);
+    mesh.shininess(24);
+    mesh.textureMode(NORMAL);
+    mesh.texture(atlas);
+    return mesh;
   }
 
   private void measureShapeBounds(PShape shape, float[] bounds) {
@@ -756,13 +755,17 @@ class GalleryEngine {
     translate(statue.getX(), 0, statue.getZ());
     noStroke();
 
-    drawStatueSpotlight(0.0f, 0.0f, pedTopY - 55.0f, 74.0f, getActiveRoomLight());
-
     // 1. Draw Pedestal ("BLOCK", "ROTATING", or "COLUMN")
     String pType = statue.getPedestalType();
-    if ("ROTATING".equals(pType)) {
+    boolean iron = "CAST_IRON".equals(pType);
+    if (iron) {
+      fill(55, 65, 63);
+      pushMatrix(); translate(0, floorY - 5, 0); box(98, 10, 68); popMatrix();
+      fill(73, 82, 78);
+      pushMatrix(); translate(0, floorY - 45, 0); box(88, 74, 58); popMatrix();
+    } else if ("ROTATING".equals(pType)) {
       // Twisted layered Pietra Serena pedestal (just like virtual_exhibition!)
-      fill(177, 185, 186);
+      fill(82, 88, 96);
       int layers = 16;
       float layerH = pedHeight / layers;
       for (int i = 0; i < layers; i++) {
@@ -786,24 +789,36 @@ class GalleryEngine {
       }
     } else {
       // Classic BLOCK Pedestal
-      fill(173, 179, 179);
+      fill(86, 90, 96);
       pushMatrix(); translate(0, floorY - 7, 0); box(80, 14, 80); popMatrix();
-      fill(203, 207, 201);
+      fill(108, 112, 118);
       pushMatrix(); translate(0, floorY - pedHeight * 0.5f, 0); box(68, pedHeight - 14, 68); popMatrix();
     }
 
     // Gilded bronze top plate on pedestal
-    fill(204, 168, 78);
+    if (iron) fill(86, 90, 81);
+    else fill(144, 137, 118);
     pushMatrix();
     translate(0, pedTopY - 2.5f, 0);
-    box(78, 5, 78);
+    if (iron) box(98,5,68);
+    else shape(studyFittings.cap);
     popMatrix();
 
-    // Front brass plaque mounted cleanly in front of the pedestal face
+    // Fixed labels on both approaches to the plinth.
     if (statue.getPlaqueImage() != null) {
-      float plaqueZ = "ROTATING".equals(pType) ? 47.5f : 35.5f;
-      drawTexturedQuad(statue.getPlaqueImage(), 0, floorY - 46, plaqueZ, 60, 16, 0);
-      drawTexturedQuad(statue.getPlaqueImage(), 0, floorY - 46, -plaqueZ, 60, 16, PI);
+      if (iron) {
+        drawTexturedQuad(statue.getPlaqueImage(), 0, floorY - 46, 29.8f, 60, 16, 0);
+        drawTexturedQuad(statue.getPlaqueImage(), 0, floorY - 46, -29.8f, 60, 16, PI);
+      } else {
+        boolean twisted="ROTATING".equals(pType);
+        float plaqueZ=twisted ? 39.5f : 35.5f;
+        pushMatrix();
+        // Fix the backplate parallel to the stone course at the height of the screws.
+        if (twisted) rotateY(floor(46/(pedHeight/16))*PI/48);
+        studyFittings.mountedPlaque(this,statue.getPlaqueImage(),floorY-46,plaqueZ,0);
+        studyFittings.mountedPlaque(this,statue.getPlaqueImage(),floorY-46,-plaqueZ,PI);
+        popMatrix();
+      }
     }
 
     // 2. Draw 3D Sculpture on top of the gilded pedestal plate
@@ -812,6 +827,11 @@ class GalleryEngine {
 
     if (statue.getObjModel() != null) {
       // Render normalized .obj mesh (e.g., statue.obj or vase.obj)
+      if (!iron) activeRoomLight.tracks.drawStudyShadow(statue, pedTopY - 5, floorY);
+      pushMatrix();
+      setMatrix(roomView);
+      activeRoomLight.tracks.lightSculpture(statue, activeRoomLight);
+      popMatrix();
       pushMatrix();
       translate(0, pedTopY - 5.0f - statue.getModelHalfHeight(), 0);
       rotateY(rotAngle);
@@ -819,8 +839,13 @@ class GalleryEngine {
       scale(sc, -sc, sc);
       translate(-statue.getModelCenterX(), -statue.getModelCenterY(), -statue.getModelCenterZ());
       fill(238, 232, 220); // Carrara marble sheen
-      shape(statue.getObjModel());
+      if (harbourMotion != null && statue.getObjModel() == harbourMotion.model) {
+        harbourMotion.draw(animSeconds);
+      } else {
+        shape(statue.getObjModel());
+      }
       popMatrix();
+      enableActiveRoomOpenGLLights();
     } else {
       // Render built-in multi-part 3D Renaissance sculpture
       pushMatrix();
@@ -868,6 +893,26 @@ class GalleryEngine {
     }
   }
 
+  public PImage renderModelThumbnail(Statue statue) {
+    PGraphics pg = app.createGraphics(256, 192, P3D);
+    pg.beginDraw();
+    pg.background(63,64,59);
+    pg.ambientLight(145,141,132);
+    pg.directionalLight(185,175,161,-0.4f,0.6f,-1);
+    pg.ortho();
+    pg.translate(128,96);
+    pg.rotateX(-0.26f);
+    pg.rotateY(0.4f);
+    float s = statue.getModelScale()*1.48f;
+    pg.scale(s,-s,s);
+    pg.translate(-statue.getModelCenterX(),-statue.getModelCenterY(),-statue.getModelCenterZ());
+    pg.shape(statue.getObjModel());
+    pg.endDraw();
+    PImage thumbnail = pg.get();
+    pg.dispose();
+    return thumbnail;
+  }
+
   public PImage createStatuePreviewThumbnail(String title, String sculptor, String style) {
     int w = 320;
     int h = 240;
@@ -883,7 +928,7 @@ class GalleryEngine {
     pg.noStroke();
     pg.fill(102, 106, 112);
     pg.rect(w * 0.5f - 36, h - 74, 72, 54);
-    pg.fill(205, 163, 92);
+    pg.fill(204, 168, 76);
     pg.rect(w * 0.5f - 42, h - 78, 84, 5);
 
     if (style != null && (style.contains("vase") || style.contains("URN"))) {
@@ -937,21 +982,19 @@ class GalleryEngine {
       normalX = -1.0f;
     }
 
-    drawWallSpotlight(wallSide, x, y, z, w, h, getActiveRoomLight());
-
     noStroke();
 
     pushMatrix();
     translate(x, y, z);
     rotateY(rotY);
 
-    fill(158, 125, 79);
+    fill(68, 50, 24);
     pushMatrix();
     translate(0, 0, -2.5f);
     box(w + 22, h + 22, 6);
     popMatrix();
 
-    fill(205, 163, 92);
+    fill(204, 168, 76);
     pushMatrix();
     translate(0, 0, 0.5f);
     box(w + 14, h + 14, 5);
@@ -961,204 +1004,14 @@ class GalleryEngine {
 
     float canvasX = x + normalX * 4.2f;
     float canvasZ = z + normalZ * 4.2f;
+    activeRoomLight.tracks.beginCanvas(canvasX, y, canvasZ, rotY, w, h);
     drawTexturedQuad(canvas, canvasX, y, canvasZ, w, h, rotY);
+    resetShader();
 
     if (plaque != null) {
       float plaqueY = y + h * 0.5f + 26.0f;
-      drawTexturedQuad(plaque, canvasX, plaqueY, canvasZ, min(150, w * 0.78f), 30, rotY);
+      drawTexturedQuad(plaque, canvasX, plaqueY, canvasZ, 128, 30, rotY);
     }
-  }
-
-  private int artworkLightIndex(String wallSide, float x, float z) {
-    if (wallSide.equals("WEST")) return 0;
-    if (wallSide.equals("EAST")) return 1;
-    if (wallSide.equals("NORTH")) return x < 0 ? 2 : 3;
-    if (wallSide.equals("SOUTH")) return x < 0 ? 4 : 5;
-    return 0;
-  }
-
-  // --------------------------------------------------------------------------
-  // Exhibit spotlights — stable soft-cone rendering
-  // --------------------------------------------------------------------------
-  private static final float SPOT_CEILING_Y = -250.0f;
-  private static final float GALLERY_FLOOR_Y = 130.0f;
-
-  public void drawWallSpotlight(
-      String wallSide, float x, float y, float z,
-      float artW, float artH, GalleryLight light) {
-    // Wall-mounted artwork lighting intentionally disabled. Floor sculpture
-    // spotlights remain active through drawStatueSpotlight().
-  }
-
-  public void drawStatueSpotlight(float localX, float localZ, float targetY, float radius, GalleryLight light) {
-    if (light == null) return;
-    float canY = SPOT_CEILING_Y + 4.0f;
-    float lensY = canY + 18.0f;
-    float poolRadius = radius * spotScale();
-
-    drawSpotlightCan(localX, canY, localZ, light);
-    drawFloorLightPool(localX, localZ, poolRadius, light);
-    drawSpotlightMesh(localX, lensY, localZ, poolRadius);
-  }
-
-  private void drawSpotlightCan(float x, float y, float z, GalleryLight light) {
-    pushMatrix();
-    translate(x, y, z);
-    noStroke();
-
-    fill(96, 96, 100);
-    pushMatrix(); translate(0, -4, 0); box(7, 12, 7); popMatrix();
-
-    fill(58, 58, 62);
-    for (int i = 0; i < 5; i++) {
-      pushMatrix();
-      translate(0, 2 + i * 3.0f, 0);
-      box(26 - i * 1.2f, 3.6f, 26 - i * 1.2f);
-      popMatrix();
-    }
-
-    noLights();
-    int[] sc = spotColor();
-    float lensGlow = constrain(0.55f + spotBrightness * 0.45f, 0.6f, 1.35f);
-    fill(
-      constrain(sc[0] * lensGlow, 60, 255),
-      constrain(sc[1] * lensGlow, 60, 255),
-      constrain(sc[2] * lensGlow, 60, 255)
-    );
-    pushMatrix(); translate(0, 18, 0); box(20, 2.5f, 20); popMatrix();
-    popMatrix();
-
-    enableActiveRoomOpenGLLights();
-  }
-
-  private void drawWallLightPool(String wallSide, float x, float y, float z, float radius, GalleryLight light) {
-    float rotY = 0.0f;
-    float nx = 0.0f;
-    float nz = 0.0f;
-    if ("NORTH".equals(wallSide)) {
-      nz = 1.0f;
-    } else if ("SOUTH".equals(wallSide)) {
-      rotY = PI;
-      nz = -1.0f;
-    } else if ("WEST".equals(wallSide)) {
-      rotY = HALF_PI;
-      nx = 1.0f;
-    } else {
-      rotY = -HALF_PI;
-      nx = -1.0f;
-    }
-
-    noLights();
-    noStroke();
-    pushMatrix();
-    translate(x + nx * 1.6f, y, z + nz * 1.6f);
-    rotateY(rotY);
-    drawSoftDisc(radius, radius * 0.72f, 56);
-    popMatrix();
-    enableActiveRoomOpenGLLights();
-  }
-
-  private void drawFloorLightPool(float x, float z, float radius, GalleryLight light) {
-    noLights();
-    noStroke();
-    pushMatrix();
-    translate(x, GALLERY_FLOOR_Y + 0.6f, z);
-    rotateX(HALF_PI);
-    drawSoftDisc(radius, radius, 30);
-    popMatrix();
-    enableActiveRoomOpenGLLights();
-  }
-
-  private void drawSoftDisc(float radius, float radiusY, int opacity) {
-    noLights();
-    noStroke();
-    textureMode(NORMAL);
-    int[] c = spotColor();
-    for (int ring = 5; ring >= 1; ring--) {
-      float scale = ring / 5.0f;
-      fill(c[0], c[1], c[2], opacity * (1.0f - scale * 0.72f));
-      ellipse(0, 0, radius * 2 * scale, radiusY * 2 * scale);
-    }
-  }
-
-  private PShape getConeShape(float height, float bottomRadius) {
-    String key = nf(height, 0, 1) + "_" + nf(bottomRadius, 0, 1);
-    PShape shape = coneShapes.get(key);
-    if (shape != null) return shape;
-
-    float topRadius = 10.0f;
-    shape = createShape();
-    shape.beginShape(TRIANGLES);
-    shape.noStroke();
-    for (int j = 0; j < 32; j++) {
-      float u0 = j / 32.0f;
-      float u1 = (j + 1) / 32.0f;
-      float a0 = TWO_PI * u0;
-      float a1 = TWO_PI * u1;
-      float tx0 = cos(a0) * topRadius;
-      float tz0 = sin(a0) * topRadius;
-      float tx1 = cos(a1) * topRadius;
-      float tz1 = sin(a1) * topRadius;
-      float bx0 = cos(a0) * bottomRadius;
-      float bz0 = sin(a0) * bottomRadius;
-      float bx1 = cos(a1) * bottomRadius;
-      float bz1 = sin(a1) * bottomRadius;
-
-      shape.vertex(tx0, 0, tz0, u0, 0);
-      shape.vertex(bx0, height, bz0, u0, 1);
-      shape.vertex(tx1, 0, tz1, u1, 0);
-      shape.vertex(tx1, 0, tz1, u1, 0);
-      shape.vertex(bx0, height, bz0, u0, 1);
-      shape.vertex(bx1, height, bz1, u1, 1);
-    }
-    shape.endShape();
-    shape.setTexture(coneTex);
-    coneShapes.put(key, shape);
-    return shape;
-  }
-
-  private void drawSpotlightMesh(float topX, float topY, float topZ, float bottomRadius) {
-    if (coneTex == null) return;
-    float height = GALLERY_FLOOR_Y - topY;
-    float topRadius = 10.0f;
-
-    noLights();
-    noStroke();
-    pushMatrix();
-    translate(topX, topY, topZ);
-    hint(DISABLE_DEPTH_MASK);
-    blendMode(ADD);
-    textureMode(NORMAL);
-    beginShape(TRIANGLES);
-    texture(coneTex);
-    for (int j = 0; j < 32; j++) {
-      float s0 = j / 32.0f;
-      float s1 = (j + 1) / 32.0f;
-      float a0 = TWO_PI * s0;
-      float a1 = TWO_PI * s1;
-      float u0 = (j + 0.5f) / 33.0f;
-      float u1 = (j + 1.5f) / 33.0f;
-      float tx0 = cos(a0) * topRadius;
-      float tz0 = sin(a0) * topRadius;
-      float tx1 = cos(a1) * topRadius;
-      float tz1 = sin(a1) * topRadius;
-      float bx0 = cos(a0) * bottomRadius;
-      float bz0 = sin(a0) * bottomRadius;
-      float bx1 = cos(a1) * bottomRadius;
-      float bz1 = sin(a1) * bottomRadius;
-
-      vertex(tx0, 0, tz0, u0, 0);
-      vertex(bx0, height, bz0, u0, 1);
-      vertex(tx1, 0, tz1, u1, 0);
-      vertex(tx1, 0, tz1, u1, 0);
-      vertex(bx0, height, bz0, u0, 1);
-      vertex(bx1, height, bz1, u1, 1);
-    }
-    endShape();
-    blendMode(BLEND);
-    hint(ENABLE_DEPTH_MASK);
-    popMatrix();
-    enableActiveRoomOpenGLLights();
   }
 
   public void drawTexturedQuad(PImage tex, float x, float y, float z, float w, float h, float rotY) {
@@ -1335,7 +1188,7 @@ class GalleryEngine {
     } else if (fileName.equals("madonna_magnificat.png") || fileName.equals("madonna_pomegranate.png")) {
       pg.background(38, 30, 22);
       pg.noStroke();
-      pg.fill(205, 163, 92);
+      pg.fill(204, 168, 76);
       pg.ellipse(w * 0.5f, h * 0.5f, h * 0.94f, h * 0.94f);
       pg.fill(144, 178, 198);
       pg.ellipse(w * 0.5f, h * 0.5f, h * 0.84f, h * 0.84f);
@@ -1399,26 +1252,24 @@ class GalleryEngine {
   }
 
   public PImage createWallPlaqueTexture(String title, String artist, String yearAndMedium) {
-    PGraphics pg = app.createGraphics(320, 76);
+    PGraphics pg = app.createGraphics(256, 64);
     pg.beginDraw();
     pg.background(36, 34, 32);
     pg.stroke(188, 158, 86);
     pg.strokeWeight(2);
     pg.noFill();
-    pg.rect(2, 2, 316, 72);
+    pg.rect(2, 2, 252, 60);
     pg.textFont(this.uiFont);
     pg.textAlign(LEFT, TOP);
     pg.fill(242, 226, 184);
     pg.textSize(12);
-    pg.textSize(13);
-    pg.text(wrapToWidth(title, pg.width - 20, pg), 10, 6, pg.width - 20, 28);
+    String shortTitle = title.length() > 30 ? title.substring(0, 28) + "..." : title;
+    pg.text(shortTitle, 10, 8);
     pg.fill(204, 198, 186);
     pg.textSize(10);
-    pg.textSize(11);
-    pg.text(wrapToWidth(artist, pg.width - 20, pg), 10, 37, pg.width - 20, 16);
+    pg.text(artist, 10, 26);
     pg.fill(168, 162, 150);
-    pg.textSize(10);
-    pg.text(wrapToWidth(yearAndMedium, pg.width - 20, pg), 10, 54, pg.width - 20, 18);
+    pg.text(yearAndMedium, 10, 42);
     pg.endDraw();
     return pg.get();
   }
@@ -1443,6 +1294,13 @@ class GalleryEngine {
   // --------------------------------------------------------------------------
   // 6. 2D CURATOR HUD, MINIMAP & DOORWAY OVERLAY (Supports Paintings & Statues)
   // --------------------------------------------------------------------------
+  private Painting lastPlaquePainting;
+  private Statue lastPlaqueStatue;
+  private int lastPlaqueSeen;
+  private boolean plaqueOnRight(float x, float z) {
+    return -(x-camX)*sin(yaw)+(z-camZ)*cos(yaw) < -12;
+  }
+
   public void drawHUD(
       int currentRoomId,
       String roomTitle,
@@ -1459,68 +1317,60 @@ class GalleryEngine {
     ortho();
     noLights();
     textFont(this.uiFont);
-    focusedSpotIndex = -1;
 
-    // 1. Top-Left Room Banner
-    noStroke();
-    fill(20, 18, 16, 225);
-    rect(20, 18, 780, 104, 8);
-    stroke(198, 164, 82, 180);
-    strokeWeight(1.5f);
-    noFill();
-    rect(20, 18, 780, 104, 8);
-
-    fill(238, 214, 154);
-    textAlign(LEFT, TOP);
-    textSize(17);
-    text(wrapToWidth(roomTitle, 690, null), 34, 25, 690, 22);
-    fill(192, 186, 174);
-    textSize(13);
-    text(wrapToWidth(curatorNames + "   |   Room #" + currentRoomId, 690, null), 34, 49, 690, 18);
-
-    String lightSummary = (currentLight != null) ? currentLight.getFormattedSummary() : "Default Warm Light";
-    fill(228, 198, 128);
-    textSize(12);
-    text("Room Light: " + lightSummary + "   (Press [L] Preset, [ / ] Intensity)", 34, 72);
-    fill(196, 226, 208);
-    textSize(12);
-    text("Exhibit Spot: " + getSpotlightSummary() + "   ( [,] Narrow, [.] Wide )", 34, 92, 740, 16);
-
-    // 2. Top-Right Local Room Minimap (Shows Paintings, Statues & Doorways!)
-    drawRoomMinimap(currentRoomId, s1, s2);
-
-    // 3. Doorway Transition Toast Banner
-    if (toastTimer > 0) {
-      noStroke();
-      fill(28, 24, 20, 235);
-      rect(width * 0.5f - 230, 96, 460, 42, 8);
-      stroke(218, 182, 88);
-      noFill();
-      rect(width * 0.5f - 230, 96, 460, 42, 8);
-      fill(246, 228, 176);
-      textAlign(CENTER, CENTER);
-      textSize(12);
-      text(toastMessage, width * 0.5f - 215, 105, 430, 24);
-    }
+    boolean showStatue = activeStatue != null && (activePainting == null ||
+        activeStatue.distanceToVisitor(camX, camZ) < activePainting.distanceToVisitor(camX, camZ));
+    hud.display(currentRoomId, roomTitle, curatorNames, currentLight,
+      toastTimer > 0 ? toastMessage : null,
+      toastTimer > 0 && toastLight == currentLight ? lightAction : null,
+      showStatue ? null : activePainting, showStatue ? activeStatue : null, s1, s2, this);
 
     // 4. Doorway Proximity Prompt
     if (activeDoorway != null) {
+      String prompt = "Walk straight through the " + activeDoorway.getWallSide()
+                    + " Archway -> " + activeDoorway.getDestinationTitle();
+      textSize(14);
+      float promptW = max(500, textWidth(prompt) + 36);
+      float promptX = (width - promptW) / 2;
       noStroke();
       fill(32, 36, 42, 230);
-      rect(width * 0.5f - 250, height - 295, 500, 44, 8);
+      rect(promptX, height - 295, promptW, 44, 8);
       stroke(204, 168, 76);
       noFill();
-      rect(width * 0.5f - 250, height - 295, 500, 44, 8);
+      rect(promptX, height - 295, promptW, 44, 8);
       fill(244, 226, 176);
       textAlign(CENTER, CENTER);
-      textSize(14);
-      text("Walk straight through the " + activeDoorway.getWallSide() + " Archway -> " + activeDoorway.getDestinationTitle(),
-           width * 0.5f, height - 273);
+      text(prompt, width * 0.5f, height - 273);
     }
 
     // 5. Active Statue OR Active Painting AP 2D Art FFCC Placard
-    if (activeStatue != null) {
-      focusedSpotIndex = activeStatue.getX() < 0 ? 6 : 7;
+    boolean useSteamFrame = placard.isReady();
+    if (currentRoomId != plaqueRoomId) {
+      plaqueRoomId = currentRoomId;
+      placard.reset();
+      lastPlaquePainting = null;
+      lastPlaqueStatue = null;
+    }
+    if (activePainting != null || activeStatue != null) {
+      lastPlaquePainting = showStatue ? null : activePainting;
+      lastPlaqueStatue = showStatue ? activeStatue : null;
+      lastPlaqueSeen = millis();
+    } else if (useSteamFrame && millis() - lastPlaqueSeen < 220) {
+      activeStatue = lastPlaqueStatue;
+      activePainting = lastPlaquePainting;
+      showStatue = activeStatue != null;
+    } else {
+      placard.reset();
+    }
+    if (useSteamFrame && showStatue) {
+      placard.display(activeStatue.getTitle(), activeStatue.getSculptor(), activeStatue.getYearAndMedium(),
+        activeStatue.getFormAndContent(), activeStatue.getHistoricalContext(), activeStatue.getPreviewImage(),
+        activeStatue.distanceToVisitor(camX, camZ), showCuratorCard, plaqueOnRight(activeStatue.getX(),activeStatue.getZ()), currentLight);
+    } else if (useSteamFrame && activePainting != null) {
+      placard.display(activePainting.getTitle(), activePainting.getArtist(), activePainting.getYearAndMedium(),
+        activePainting.getFormAndContent(), activePainting.getHistoricalContext(), activePainting.getCanvasImage(),
+        activePainting.distanceToVisitor(camX, camZ), showCuratorCard, plaqueOnRight(activePainting.getX(),activePainting.getZ()), currentLight);
+    } else if (showStatue) {
       drawExhibitCard(
         activeStatue.getPreviewImage(),
         activeStatue.getFormattedHeader(),
@@ -1529,7 +1379,6 @@ class GalleryEngine {
         activeStatue.distanceToVisitor(camX, camZ)
       );
     } else if (activePainting != null) {
-      focusedSpotIndex = artworkLightIndex(activePainting.getWallSide(), activePainting.getX(), activePainting.getZ());
       drawExhibitCard(
         activePainting.getCanvasImage(),
         activePainting.getFormattedHeader(),
@@ -1538,6 +1387,7 @@ class GalleryEngine {
         activePainting.distanceToVisitor(camX, camZ)
       );
     }
+
     // 6. Bottom Controls Bar
     if (showControlsHelp) {
       noStroke();
@@ -1546,7 +1396,7 @@ class GalleryEngine {
       fill(206, 198, 184);
       textAlign(CENTER, CENTER);
       textSize(12);
-      text("Move: WASD  |  Look: Drag Mouse / Q E  |  Drag a light control to aim  |  [L] Preset  [ / ] Brightness  [I] Plaque  |  [,] Narrow beam / [.] Widen beam",
+      text("WASD / Arrows: Move & Turn  |  Space: Jump  |  Tap C while moving: Slide  |  Drag / Q/E: Look  |  I/L: Light  |  [ / ]: Dim/Bright  |  P: Plaque  |  1/2: Rooms",
            width * 0.5f, height - 17);
     }
 
@@ -1569,216 +1419,72 @@ class GalleryEngine {
       rect(cardX, cardY, cardW, cardH, 10);
 
       if (thumb != null) {
-        image(thumb, cardX + 18, cardY + 18, 160, 120);
+        float fit = min(160.0f / thumb.width, 120.0f / thumb.height);
+        float w = thumb.width * fit;
+        float h = thumb.height * fit;
+        image(thumb, cardX + 18 + (160 - w) / 2, cardY + 18 + (120 - h) / 2, w, h);
       }
 
       fill(242, 218, 156);
       textAlign(LEFT, TOP);
       textSize(14);
-      text(wrapToWidth(header, cardW - 218, null), cardX + 196, cardY + 12, cardW - 218, 28);
+      text(hud.wrap(header,cardW-216), cardX + 196, cardY + 10);
 
       fill(226, 220, 210);
       textSize(13);
-      textSize(12);
-      text(wrapToWidth(formText, cardW - 218, null), cardX + 196, cardY + 44, cardW - 218, 50);
+      text(hud.wrap(formText,cardW-216), cardX + 196, cardY + 46, cardW - 216, 64);
 
       fill(188, 208, 194);
       textSize(13);
-      text(wrapToWidth(contextText, cardW - 218, null), cardX + 196, cardY + 99, cardW - 218, 48);
+      text(hud.wrap(contextText,cardW-216), cardX + 196, cardY + 114, cardW - 216, 64);
 
       fill(164, 156, 142);
       textSize(11);
-      text("Distance: " + nf(distVal, 0, 0) + " units  |  [I] hide/show plaque", cardX + 18, cardY + 152);
+      text("Distance: " + nf(distVal, 0, 0) + " units  |  Press [P] to hide/show plaque", cardX + 18, cardY + 152);
     } else {
       noStroke();
       fill(18, 16, 14, 215);
-      rect(width * 0.5f - 230, height - 88, 460, 34, 6);
+      textSize(13);
+      String hintText = header + "   [P] 展开";
+      float hintW = textWidth(hintText) + 36;
+      rect((width-hintW)*0.5f, height - 88, hintW, 34, 6);
       fill(242, 218, 156);
       textAlign(CENTER, CENTER);
       textSize(13);
-      text("Near: " + header + "  (Press [I] to inspect)", width * 0.5f, height - 71);
+      text(hintText, width * 0.5f, height - 71);
     }
   }
 
-  private String wrapToWidth(String source, float maxWidth, PGraphics pg) {
-    if (source == null) return "";
-    String result = "";
-    String lineText = "";
-    for (int i = 0; i < source.length(); i++) {
-      char c = source.charAt(i);
-      if (c == '\n') {
-        result += (result.length() == 0 ? "" : "\n") + lineText;
-        lineText = "";
-        continue;
-      }
-      String candidate = lineText + c;
-      float candidateWidth = (pg != null) ? pg.textWidth(candidate) : textWidth(candidate);
-      if (candidateWidth > maxWidth && lineText.length() > 0) {
-        result += (result.length() == 0 ? "" : "\n") + lineText;
-        lineText = (c == ' ') ? "" : "" + c;
-      } else lineText = candidate;
-    }
-    if (lineText.length() > 0) result += (result.length() == 0 ? "" : "\n") + lineText;
-    return result;
-  }
-
-  private void drawRoomMinimap(int currentRoomId, Statue s1, Statue s2) {
-    float mapW = 150;
-    float mapH = 180;
-    float mapX = width - mapW - 24;
-    float mapY = 20;
-
-    noStroke();
-    fill(20, 18, 16, 220);
-    rect(mapX - 14, mapY - 12, mapW + 28, mapH + 54, 8);
-    stroke(188, 158, 86, 180);
-    strokeWeight(1.5f);
-    noFill();
-    rect(mapX, mapY, mapW, mapH);
-
-    // North & South Doorway Slots on Minimap
-    noStroke();
-    fill(92, 168, 122);
-    rect(mapX + mapW * 0.5f - 16, mapY - 3, 32, 6);
-    rect(mapX + mapW * 0.5f - 16, mapY + mapH - 3, 32, 6);
-
-    // 4 Wall Painting Markers (Gold)
-    fill(232, 188, 78);
-    rect(mapX - 3, mapY + mapH * 0.5f - 12, 6, 24);
-    rect(mapX + mapW - 3, mapY + mapH * 0.5f - 12, 6, 24);
-    rect(mapX + 20, mapY - 2, 22, 5);
-    rect(mapX + mapW - 42, mapY - 2, 22, 5);
-
-    // 2 Floor Statue Pedestal Markers (Cyan Circles)
-    stroke(255);
-    strokeWeight(1.2f);
-    fill(102, 204, 232);
-    if (s1 != null) {
-      float sx1 = map(s1.getX(), -500, 500, mapX, mapX + mapW);
-      float sz1 = map(s1.getZ(), -600, 600, mapY, mapY + mapH);
-      ellipse(sx1, sz1, 10, 10);
-    }
-    if (s2 != null) {
-      float sx2 = map(s2.getX(), -500, 500, mapX, mapX + mapW);
-      float sz2 = map(s2.getZ(), -600, 600, mapY, mapY + mapH);
-      ellipse(sx2, sz2, 10, 10);
-    }
-
-    // Visitor Position & View Cone
-    float vx = map(camX, -500, 500, mapX, mapX + mapW);
-    float vz = map(camZ, -600, 600, mapY, mapY + mapH);
-    stroke(248, 224, 132);
-    strokeWeight(2);
-    line(vx, vz, vx + cos(yaw) * 14, vz + sin(yaw) * 14);
-    noStroke();
-    fill(255, 96, 76);
-    ellipse(vx, vz, 8, 8);
-
-    fill(214, 204, 186);
-    textAlign(CENTER, TOP);
-    textSize(10);
-    text("Room " + currentRoomId + " (Gold=Paint, Cyan=Statue)", mapX + mapW * 0.5f, mapY + mapH + 8);
-  }
-
-  // --------------------------------------------------------------------------
   // 7. INPUT HANDLERS
   // --------------------------------------------------------------------------
+  private synchronized void setMovementKey(char k, int code, boolean down) {
+    char letter = Character.toUpperCase(k);
+    if (k == ' ') {
+      if (down && !heldKeys[' '] && !airborne) jumpRequested = true;
+      heldKeys[' '] = down;
+    } else if (letter >= 'A' && letter <= 'Z') {
+      if (letter == 'C' && down && !heldKeys['C'] && !sliding && !airborne && !jumpRequested && hasSlideMomentum()) {
+        startSlide();
+      }
+      heldKeys[letter] = down;
+    }
+    else if (code == UP || code == DOWN || code == LEFT || code == RIGHT) heldKeys[code] = down;
+  }
+
   public void handleKeyPressed(char k, int code) {
-    if (k == 'w' || k == 'W' || code == UP)    moveForward = true;
-    if (k == 's' || k == 'S' || code == DOWN)  moveBackward = true;
-    if (k == 'a' || k == 'A')                  moveLeft = true;
-    if (k == 'd' || k == 'D')                  moveRight = true;
-    if (k == 'q' || k == 'Q' || code == LEFT)  turnLeft = true;
-    if (k == 'e' || k == 'E' || code == RIGHT) turnRight = true;
-    if (k == 'i' || k == 'I')                  showCuratorCard = !showCuratorCard;
+    setMovementKey(k, code, true);
+    if (k == 'p' || k == 'P')                  showCuratorCard = !showCuratorCard;
     if (k == 'h' || k == 'H')                  showControlsHelp = !showControlsHelp;
   }
 
   public void handleKeyReleased(char k, int code) {
-    if (k == 'w' || k == 'W' || code == UP)    moveForward = false;
-    if (k == 's' || k == 'S' || code == DOWN)  moveBackward = false;
-    if (k == 'a' || k == 'A')                  moveLeft = false;
-    if (k == 'd' || k == 'D')                  moveRight = false;
-    if (k == 'q' || k == 'Q' || code == LEFT)  turnLeft = false;
-    if (k == 'e' || k == 'E' || code == RIGHT) turnRight = false;
+    setMovementKey(k, code, false);
   }
 
-  public void handleMouseDragged() {
-    if (draggingSpot && focusedSpotIndex >= 0 && focusedSpotHandle >= 0) {
-      float centerX = width * 0.5f - 205 + 120 + focusedSpotHandle * 170;
-      artworkSpotAngles[focusedSpotIndex * 2 + focusedSpotHandle] = constrain((app.mouseX - centerX) / 28.0f, -1.0f, 1.0f);
-      return;
-    }
+  public synchronized void handleMouseDragged() {
     float dx = app.mouseX - app.pmouseX;
     float dy = app.mouseY - app.pmouseY;
-    yaw += dx * 0.005f;
-    pitch = constrain(pitch + dy * 0.004f, -0.45f, 0.45f);
-  }
-
-  public void handleMousePressed() {
-    if (focusedSpotIndex < 0) return;
-    float panelY = height - 300;
-    if (app.mouseY < panelY || app.mouseY > panelY + 38) return;
-    for (int side = 0; side < 2; side++) {
-      float centerX = width * 0.5f - 205 + 120 + side * 170;
-      float knobX = centerX + artworkSpotAngles[focusedSpotIndex * 2 + side] * 28;
-      if (dist(app.mouseX, app.mouseY, knobX, panelY + 19) < 18 ||
-          (app.mouseX >= centerX - 45 && app.mouseX <= centerX + 45)) {
-        draggingSpot = true;
-        focusedSpotHandle = side;
-        return;
-      }
-    }
-  }
-
-  public void handleMouseReleased() {
-    draggingSpot = false;
-    focusedSpotHandle = -1;
-  }
-
-  // --- 共享房间装饰：铁肋 / 地面铆钉条（R1 与 R2 统一设计） ---
-  public void drawIronRib(float z) {
-    pushMatrix();
-    translate(0, 0, z);
-    noStroke();
-    for (int x = -492; x < 492; x += 82) {
-      int nextX = x + 82;
-      float y = -240 + 80 * sq(x / 492.0f);
-      float nextY = -240 + 80 * sq(nextX / 492.0f);
-      float span = dist(x, y, nextX, nextY);
-      pushMatrix();
-      translate((x + nextX) / 2.0f, (y + nextY) / 2.0f, 0);
-      rotateZ(atan2(nextY - y, nextX - x));
-      fill(64, 73, 72);
-      box(span + 1, 12, 10);
-      translate(0, 6, 0);
-      fill(119, 101, 73);
-      box(span + 1, 3, 19);
-      popMatrix();
-    }
-    for (int side = -1; side <= 1; side += 2) {
-      pushMatrix();
-      translate(side * 493, -150, 0);
-      fill(65, 72, 69);
-      box(14, 40, 28);
-      popMatrix();
-    }
-    popMatrix();
-  }
-
-  public void drawRivetStrip(float x) {
-    pushMatrix();
-    translate(x, 128.8f, 0);
-    fill(77, 77, 69);
-    box(8, 1.4f, 1180);
-    fill(170, 141, 95);
-    for (int z = -560; z <= 560; z += 40) {
-      pushMatrix();
-      translate(0, -0.9f, z);
-      rotateY(QUARTER_PI);
-      box(3.1f, 0.9f, 3.1f);
-      popMatrix();
-    }
-    popMatrix();
+    pendingMouseYaw += dx * 0.005f;
+    pendingMousePitch = constrain(pitch + pendingMousePitch + dy * 0.004f, -0.45f, 0.45f) - pitch;
   }
 }
